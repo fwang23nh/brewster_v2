@@ -99,14 +99,25 @@ def test_chunking_does_not_change_results():
 
 def test_gas_names_follow_fortran():
     """CH4 is only recognised when the Fortran would recognise it."""
+    import utils
     nul = np.array([b"h2o", b"ch4"], dtype="S15")          # NUL padded
-    spc = np.array([b"h2o".ljust(15), b"ch4".ljust(15)], dtype="S15")
+    spc = utils.fortran_gasnames(["h2o", "ch4"])           # what Brewster now passes
+    legacy = np.full((2, 10), b" ", dtype="c")             # old 2-D layout
+    legacy[1, :3] = list("ch4")
     assert jax_prep.fortran_names(nul, 2)[1] != "ch4"
     assert jax_prep.fortran_names(spc, 2)[1] == "ch4"
-    for names in (nul, spc):
+    assert jax_prep.fortran_names(legacy, 2)[1] != "ch4"
+    for names in (nul, spc, legacy):
         inp = cases.build_case("clear")
-        inp["gasnames"] = np.resize(names, inp["gasnames"].shape)
-        inp["gasnames"][:2] = names
+        g = [n.decode().strip() for n in inp["gasnames"]]
+        if names is legacy:
+            inp["gasnames"] = np.full((len(g), 10), b" ", dtype="c")
+            for i, x in enumerate(g):
+                inp["gasnames"][i, :len(x)] = list(x)
+        elif names is spc:
+            inp["gasnames"] = utils.fortran_gasnames(g)
+        else:
+            inp["gasnames"] = np.array([x.encode() for x in g], dtype="S15")
         ref = cases.run_fortran(inp, diag=True)
         data, state = cases.to_backend_inputs(inp)
         im = JaxBackend(data).compute_intermediates(state)

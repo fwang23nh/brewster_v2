@@ -62,17 +62,22 @@ def fortran_names(gasnames, ngas, width=10):
 
     The Fortran copies each name into a character(len=10) field and compares
     trim(name) with "ch4". trim() only removes trailing blanks, so names
-    padded with NUL bytes (as NumPy byte strings are, and as
-    utils.get_gasdetails produces) never match. Reproduce that: take the raw
-    fixed-width bytes, truncate to 10 characters, strip trailing blanks only.
+    padded with NUL bytes (as plain NumPy byte strings are) never match.
+    Reproduce that: take the raw fixed-width bytes, truncate to 10
+    characters, strip trailing blanks only. utils.fortran_gasnames gives
+    blank-padded names, which match.
+
+    Older runs (and pickled runargs) stored the names as a 2-D (ngas, 10)
+    character array. f2py does not pass that as one name per row, and the
+    Fortran never recognised CH4 from it (checked for C and Fortran order,
+    blank or NUL padded), so no name matches in that case.
     """
     a = np.asarray(gasnames)
-    if a.ndim == 2:                       # (ngas, nchar) single-character array
-        rows = [a[i].tobytes() for i in range(a.shape[0])]
-    else:
-        width_in = a.dtype.itemsize
-        raw = np.ascontiguousarray(a).tobytes()
-        rows = [raw[i * width_in:(i + 1) * width_in] for i in range(a.size)]
+    if a.ndim == 2:                       # legacy (ngas, nchar) character array
+        return [""] * ngas
+    width_in = a.dtype.itemsize
+    raw = np.ascontiguousarray(a).tobytes()
+    rows = [raw[i * width_in:(i + 1) * width_in] for i in range(a.size)]
     out = []
     for r in rows[:ngas]:
         r = r[:width].ljust(width, b" ")
