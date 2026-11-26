@@ -11,6 +11,8 @@ runs without the shared `Linelists/` or `Clouds/` folders.
 | `test_marv_diag.py` | Checks `marv_diag` gives exactly the same output as `marv`, and that the intermediate arrays make sense. |
 | `make_references.py` | Saves Fortran reference outputs (spectra and intermediate arrays) as `.npz`, for machines without the Fortran build. |
 | `../../benchmarks/profile_forward.py` | Wall-clock timing for each stage, at any R or wavelength range. |
+| `../../benchmarks/profile_backends.py` | Times Fortran against JAX (GPU if available), checks they agree, and sweeps chunk sizes. Comes with a SLURM GPU example. |
+| `test_jax_backend.py` | Checks the JAX backend against the Fortran at every stage (layer quantities, each opacity, clouds, two-stream RT, photospheres, contribution function), plus chunking and gas-name handling. Skipped if JAX isn't installed. |
 | `test_backends.py` | Checks the backend interface: the registry, per-process caching, and that the Fortran backend matches `marv` exactly. |
 | `../test_get_opacities.py` | Checks the vectorised `utils.get_opacities` against the original loops. |
 
@@ -44,3 +46,4 @@ python -m benchmarks.profile_forward --R 100000 --w1 3 --w2 18 --ngas 10 --case 
 2. **Mie wavelength order.** The rebinning in `cloudcalcs` interpolates correctly only when wavenumber increases along the Mie grid, i.e. wavelength decreases. The real `.mieff` pickles are stored that way. The `mie_ascending` case tests the other order, where the code extrapolates between neighbouring points (up to 0.7% difference). A port only needs to match the Fortran in that case.
 3. **OpenMP is not active in retrievals.** `run_RT` has an `!$OMP` directive, but retrieval builds don't use `-fopenmp`. Multi-threading is only an option for post-processing.
 4. **Faster cloud rebinning (`BB_speedups`).** `cloudcalcs` now finds the Mie-to-working-grid interpolation indices once per call instead of once per layer. Output is bit-identical. The cloud step drops from ~0.96 s to ~0.03 s at R100k over 3–4.5 µm.
+5. **CH4 is never recognised by name.** `main_mod` only includes CH4 in Rayleigh scattering and H2-CH4 CIA when `trim(gasname) == "ch4"`. `utils.get_gasdetails` builds the names with `np.empty((ngas, 10), dtype='c')`, so the bytes after each name are uninitialised memory, usually NULs or junk. Fortran's `trim` only strips blanks, so the match fails and CH4 is left out. On the check_brewster L dwarf case the effect is below 3e-7, but it is a latent bug, and in principle the result depends on whatever happens to be in that memory. The JAX backend copies the Fortran behaviour exactly (`jax_prep.fortran_names`). Fix: build the names padded with blanks, in `utils.get_gasdetails`.

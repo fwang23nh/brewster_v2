@@ -42,11 +42,9 @@ def test_backend_reusable_across_states():
 
 
 def test_registry():
-    assert "fortran" in backends.available_backends()
+    assert {"fortran", "jax"} <= set(backends.available_backends())
     with pytest.raises(ValueError, match="unknown forward-model backend"):
         backends.get_backend_class("nope")
-    with pytest.raises(NotImplementedError):
-        backends.get_backend_class("jax")
 
 
 def _fake_run(inp, backend=None):

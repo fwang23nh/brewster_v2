@@ -35,12 +35,11 @@ DEFAULT_BACKEND = "fortran"
 # name -> "module:Class", imported on first use
 _REGISTRY = {
     "fortran": "forward_model.backends.fortran:FortranBackend",
+    "jax": "forward_model.backends.jax_backend:JaxBackend",
 }
 
 # planned backends: name -> message shown if someone asks for them early
-_PLANNED = {
-    "jax": "The JAX (GPU) backend is not implemented yet (GPU workplan, Phase 2).",
-}
+_PLANNED = {}
 
 
 def available_backends():

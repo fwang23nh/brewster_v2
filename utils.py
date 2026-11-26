@@ -164,8 +164,9 @@ class ModelConfig:
     pfile : str, optional
         Pt file (default: None)
     backend : str, optional
-        Forward-model backend: 'fortran' (default, the reference CPU code).
-        See forward_model.backends.available_backends().
+        Forward-model backend: 'fortran' (default, the reference CPU code) or
+        'jax' (JAX; runs on a GPU when JAX has one, two-stream RT only, needs
+        JAX installed). See forward_model.backends.available_backends().
 
     Methods
     -------
