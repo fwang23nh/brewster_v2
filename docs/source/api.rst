@@ -17,6 +17,14 @@ test_module
    :show-inheritance:
    :no-index:
 
+forward_model.backends
+----------------------
+
+.. automodule:: forward_model.backends
+   :members: backend_for, create_backend, available_backends, OpacityData, AtmosphereState, SpectrumResult, ForwardModelBackend
+   :show-inheritance:
+   :no-index:
+
 utils
 -----
 

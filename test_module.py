@@ -12,7 +12,7 @@ import TPmod
 import os
 import sys
 import pickle
-from forward_model.build import forwardmodel
+from forward_model import backends
 import cloud_dic_new
 from builtins import str
 from builtins import range
@@ -473,39 +473,23 @@ def modelspec(theta,re_params,args_instance,gnostics):
     temp = np.asfortranarray(temp,dtype='float64')
     logVMR = np.asfortranarray(logVMR,dtype='float64')
     
-    # Diagnostics below.
-    # make_cf = get a contribution function
-    # clphot = get pressure for cloud_tau = 1.0 as function of wavelength
-    # ^^ i.e the cloud photosphere
-    # ophot = get pressures for tau(not cloud) = 1.0 as function of wavelength]
-    # ^^ i.e. the photosphere due to other (gas phase) opacities)
+    # ---- Run the forward model on the selected backend ----
+    # gnostics = 1 also returns the cloud photosphere (pressure where
+    # cloud tau = 1), the gas photosphere (tau from everything else = 1) and
+    # the contribution function. Not needed during sampling.
+    state = backends.AtmosphereState(
+        temp=temp, logg=logg, R2D2=R2D2, logVMR=logVMR, pcover=pcover,
+        cloudmap=cloudmap, cloud_opaname=args_instance.cloud_opaname,
+        cloudsize=cloudsize, cloudprof=cloudprof, cloudrad=cloudrad,
+        cloudsig=cloudsig, bff=bff, do_bff=args_instance.do_bff,
+        use_disort=args_instance.use_disort)
+    result = backends.backend_for(args_instance).compute_spectrum(state, gnostics)
 
-    # Set clphot,ophot and cfunc as we don't need these in the emcee run
+    # Backends return the native ascending-wavenumber order; the spectrum is
+    # reversed into ascending wavelength here (photospheres/cfunc are not).
+    out_spec = np.asfortranarray(np.vstack([result.wavelength[::-1],
+                                            result.flux[::-1]]))
 
-    # Array for the contribution function, filled in place by marv.
-    # A dummy 1x1x1 array unless the contribution function is wanted.
-    if gnostics:
-        cfunc = np.zeros((npatches, args_instance.inwavenum.size, nlayers), dtype='float64', order='F')
-        cloud_phot_press = np.zeros((npatches, args_instance.inwavenum.size), dtype='float64', order='F')
-        other_phot_press =  np.zeros((npatches, args_instance.inwavenum.size), dtype='float64', order='F')
-    else:
-        cfunc = np.zeros((1, 1, 1), dtype='float64', order='F')
-        cloud_phot_press = np.zeros((1, 1), dtype='float64', order='F')
-        other_phot_press = np.zeros((1, 1), dtype='float64', order='F')
-
-    nwave = args_instance.inwavenum.size
-    out_spec = np.asfortranarray(np.zeros([2,nwave],dtype='d'))   
-    #now we can call the forward model
-    forwardmodel.marv(temp,logg,R2D2,args_instance.gasnames,args_instance.gasmass,logVMR,pcover,cloudmap,args_instance.cloud_opaname,cloudsize,settings.cloudata,args_instance.miewave,args_instance.mierad,cloudrad,cloudsig,cloudprof,args_instance.inlinetemps,press,args_instance.inwavenum,settings.linelist,settings.cia,args_instance.ciatemps,args_instance.use_disort,gnostics,args_instance.do_bff,bff,out_spec,cloud_phot_press,other_phot_press,cfunc)
-
-    if (gnostics == 0):
-        cfunc = None   # not computed when gnostics == 0    
-
-    out_spec[0,:] =  out_spec[0,::-1]
-    out_spec[1,:] =  out_spec[1,::-1]
-    
-
-
-    return out_spec, cloud_phot_press,other_phot_press,cfunc
+    return out_spec, result.cloud_phot_press, result.other_phot_press, result.cfunc
 
 

@@ -11,6 +11,7 @@ runs without the shared `Linelists/` or `Clouds/` folders.
 | `test_marv_diag.py` | Checks `marv_diag` gives exactly the same output as `marv`, and that the intermediate arrays make sense. |
 | `make_references.py` | Saves Fortran reference outputs (spectra and intermediate arrays) as `.npz`, for machines without the Fortran build. |
 | `../../benchmarks/profile_forward.py` | Wall-clock timing for each stage, at any R or wavelength range. |
+| `test_backends.py` | Checks the backend interface: the registry, per-process caching, and that the Fortran backend matches `marv` exactly. |
 | `../test_get_opacities.py` | Checks the vectorised `utils.get_opacities` against the original loops. |
 
 ## Cases

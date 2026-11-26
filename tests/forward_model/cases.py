@@ -328,3 +328,25 @@ def run_fortran(inp, gnostics=1, diag=False, opacities=True, copy_inputs=True):
         out["other_phot_press"] = olp
         out["cfunc"] = cf
     return out
+
+
+# ---------------------------------------------------------------------------
+# Backend-interface view of a case
+# ---------------------------------------------------------------------------
+
+def to_backend_inputs(inp):
+    """Split a case dict into (OpacityData, AtmosphereState) for the backends."""
+    from forward_model.backends import AtmosphereState, OpacityData
+    data = OpacityData(
+        wavenum=inp["wavenum"], press=inp["press"], linetemps=inp["linetemps"],
+        linelist=inp["linelist"], gasnames=inp["gasnames"],
+        molmass=inp["molmass"], cia=inp["cia"], ciatemps=inp["ciatemps"],
+        clouddata=inp["clouddata"], miewave=inp["miewave"], mierad=inp["mierad"])
+    state = AtmosphereState(
+        temp=inp["temp"], logg=inp["logg"], R2D2=inp["R2D2"],
+        logVMR=inp["logVMR"], pcover=inp["pcover"], cloudmap=inp["cloudmap"],
+        cloud_opaname=inp["cloud_opaname"], cloudsize=inp["cloudsize"],
+        cloudprof=inp["cloudprof"], cloudrad=inp["cloudrad"],
+        cloudsig=inp["cloudsig"], bff=inp["bff"], do_bff=inp["do_bff"],
+        use_disort=inp["use_disort"])
+    return data, state

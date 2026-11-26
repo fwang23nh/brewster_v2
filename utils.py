@@ -163,6 +163,9 @@ class ModelConfig:
         Distance parameter (default: None)
     pfile : str, optional
         Pt file (default: None)
+    backend : str, optional
+        Forward-model backend: 'fortran' (default, the reference CPU code).
+        See forward_model.backends.available_backends().
 
     Methods
     -------
@@ -174,7 +177,7 @@ class ModelConfig:
         Update the model configuration dictionary with the current attributes.
     """
 
-    def __init__(self, samplemode, do_fudge, use_disort=0, malk=0, mch4=0, do_bff=1, fresh=0,cloudpath=None,xpath="../Linelists/", xlist=None, dist=None, pfile="data/LSR1835_eqpt.dat",do_scales=True,do_shift=True,do_conv=True,cia_path=str(_DATA_DIR / "CIA_DS_aug_2015.dat"),chem_eq_table_path=str(_DATA_DIR / "chem_eq_tables_P3K.pic")):
+    def __init__(self, samplemode, do_fudge, use_disort=0, malk=0, mch4=0, do_bff=1, fresh=0,cloudpath=None,xpath="../Linelists/", xlist=None, dist=None, pfile="data/LSR1835_eqpt.dat",do_scales=True,do_shift=True,do_conv=True,cia_path=str(_DATA_DIR / "CIA_DS_aug_2015.dat"),chem_eq_table_path=str(_DATA_DIR / "chem_eq_tables_P3K.pic"),backend="fortran"):
         self.samplemode = samplemode
         self.use_disort = use_disort
         self.do_fudge = do_fudge
@@ -195,6 +198,7 @@ class ModelConfig:
         self.dist = dist
         self.dist_err = 0
         self.pfile = pfile
+        self.backend = backend
         
         # Default MCMC parameters
         self.nwalkers = None
@@ -253,7 +257,8 @@ class ModelConfig:
                 'cloudpath':self.cloudpath,
                 'do_scales':self.do_scales,
                 'do_shift':self.do_shift,
-                'do_conv':self.do_conv
+                'do_conv':self.do_conv,
+                'backend':self.backend
             }
         }
 
@@ -326,6 +331,7 @@ class ModelConfig:
             f"- do_scales : {self.do_scales}\n"
             f"- do_shift : {self.do_shift}\n"
             f"- do_conv : {self.do_conv}\n"
+            f"- backend : {self.backend}\n"
             f"\n"
         )
         if self.samplemode.lower() == 'mcmc':
@@ -3175,6 +3181,8 @@ class ArgsGen:
         Metallicity scaling grid.
     coscale : np.array
         Carbon-to-oxygen ratio scaling grid.
+    backend : str
+        Forward-model backend name (from ModelConfig; default 'fortran').
     
     Methods
     -------
@@ -3218,6 +3226,8 @@ class ArgsGen:
         self.do_scales= self.model.do_scales
         self.do_shift= self.model.do_shift
         self.do_conv= self.model.do_conv
+        # forward-model backend; older pickled ModelConfigs have no attribute
+        self.backend = getattr(self.model, "backend", "fortran")
         self.chemeq = self.re_params.chemeq
    
         if self.chemeq==0:
