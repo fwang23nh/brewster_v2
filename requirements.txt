@@ -10,6 +10,4 @@ ninja
 matplotlib
 libgfortran5
 astropy
-
-
-
+pytest
