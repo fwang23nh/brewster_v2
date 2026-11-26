@@ -213,3 +213,5 @@ data/Clouds
 data/Linelists
 .vscode/
 *.pyf
+# forward-model validation references (regenerate with tests/forward_model/make_references.py)
+tests/forward_model/refs/

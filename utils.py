@@ -2474,13 +2474,22 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
         # pickles have linelist as 4th entry....
         
         linelist = (np.zeros([ngas,npress,ntemps,nwave],order='F')).astype('float32', order='F')
+        logP_in = np.log10(inpress)
+        logP_out = np.log10(press)
         for gas in range (0,ngas):
-            inlinelist= pickle.load(open(lists[gas], "rb" ) )[3]
+            with open(lists[gas], "rb") as fp:
+                inlinelist = pickle.load(fp)[3]
+            # Interpolate all wavenumbers at once along the pressure axis.
+            # One temperature at a time keeps peak memory at (npress, nwave).
+            # interp1d(axis=0) uses the same arithmetic per column as the old
+            # per-wavenumber loop, so results are bit-identical.
             for i in range (0,ntemps):
-                for j in range (r1,r2+1):
-                    pfit = interp1d(np.log10(inpress),np.log10(inlinelist[:,i,j]))
-                    linelist[gas,:,i,(j-r1)] = np.asfortranarray(pfit(np.log10(press)))
-        linelist[np.isnan(linelist)] = -50.0
+                pfit = interp1d(logP_in, np.log10(inlinelist[:, i, r1:r2+1]), axis=0)
+                linelist[gas, :, i, :] = pfit(logP_out)
+            del inlinelist
+        # Zero cross-sections give -inf/NaN in log space; -inf would turn into
+        # NaN in the forward model's temperature interpolation, so map both.
+        linelist[~np.isfinite(linelist)] = -50.0
 
 
     elif gasdata[0][3].endswith(".hdf5"):
@@ -2527,31 +2536,34 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
                 nu_gas = np.array(g['nu'], dtype='float64')
                 T_gas = np.array(g['T'], dtype='float32')
                 logP_gas = np.array(g['log(P)'], dtype='float64')
-                log_sigma = np.array(g['log(sigma)'], dtype='float64')  # (nP, nT, nNu)
+                sigma_dset = g['log(sigma)']  # (nP, nT, nNu)
 
                 # Fail fast on mismatched grids (prevents subtle, wrong results)
                 if nu_gas.shape != rawwavenum.shape or not np.allclose(nu_gas, rawwavenum, rtol=0, atol=0):
                     raise ValueError(f"{gaslist[gas]}: 'nu' grid does not match the reference file exactly.")
                 if T_gas.shape != inlinetemps.shape or not np.allclose(T_gas, inlinetemps, rtol=0, atol=0):
                     raise ValueError(f"{gaslist[gas]}: 'T' grid does not match the reference file exactly.")
-                if log_sigma.shape != (logP_gas.size, T_gas.size, nu_gas.size):
+                if sigma_dset.shape != (logP_gas.size, T_gas.size, nu_gas.size):
                     raise ValueError(
-                        f"{gaslist[gas]}: log(sigma) has unexpected shape {log_sigma.shape}; "
+                        f"{gaslist[gas]}: log(sigma) has unexpected shape {sigma_dset.shape}; "
                         f"expected ({logP_gas.size}, {T_gas.size}, {nu_gas.size})."
                     )
 
-                # Interpolate in log-pressure space
+                # Interpolate in log-pressure space, all wavenumbers at once
+                # (bit-identical to the former per-wavenumber loop).
+                # Read only the requested wavenumber slice from disk.
+                log_sigma = np.array(sigma_dset[:, :, r1:r2 + 1], dtype='float64')
                 for i in range(ntemps):
-                    for j in range(r1, r2 + 1):
-                        # Convert m^2/molecule to cm^2/molecule for line_mixer.
-                        y = log_sigma[:, i, j] + 4.0
-                        pfit = interp1d(
-                            logP_gas, y,
-                            kind='linear',
-                            bounds_error=False,
-                            fill_value='extrapolate'
-                        )
-                        linelist[gas, :, i, (j - r1)] = np.asfortranarray(pfit(logP_target))
+                    # Convert m^2/molecule to cm^2/molecule for line_mixer.
+                    y = log_sigma[:, i, :] + 4.0
+                    pfit = interp1d(
+                        logP_gas, y,
+                        kind='linear',
+                        axis=0,
+                        bounds_error=False,
+                        fill_value='extrapolate'
+                    )
+                    linelist[gas, :, i, :] = pfit(logP_target)
 
         linelist[np.isnan(linelist)] = -50.0
         

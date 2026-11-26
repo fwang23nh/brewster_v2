@@ -8,7 +8,8 @@ contains
        cloudrad,cloudsig,cloudprof,&
        inlinetemps,inpress,inwavenum,linelist,cia,ciatemp,use_disort,&
        gnostics,do_bff,bff,&
-       out_spec,cl_phot_press,oth_phot_press,cfunc)
+       out_spec,cl_phot_press,oth_phot_press,cfunc,&
+       diag_opd,diag_layer,diag_tlev,diag_time)
     
     use sizes
     use common_arrays
@@ -47,6 +48,19 @@ contains
     double precision,INTENT(INOUT) :: out_spec(:,:)
     double precision,INTENT(INOUT) :: cl_phot_press(:,:), oth_phot_press(:,:)
     double precision,INTENT(INOUT) :: cfunc(:,:,:)
+    ! Optional diagnostics for backend validation (see marv_diag in marv.f90).
+    ! diag_opd(7,npatch,nlayers,nwave): opacities just before radiative transfer
+    !   1 lines, 2 CIA, 3 Rayleigh, 4 H- bf/ff, 5 cloud extinction,
+    !   6 cloud scattering, 7 cloud asymmetry parameter gg
+    ! diag_layer(nlayers,10): temp, press, dz, dp, ndens, mu, fH2, fHe, fH, fHmin
+    ! diag_tlev(nlayers+1): level temperatures passed to the RT solver
+    double precision,INTENT(INOUT),optional :: diag_opd(:,:,:,:)
+    double precision,INTENT(INOUT),optional :: diag_layer(:,:)
+    double precision,INTENT(INOUT),optional :: diag_tlev(:)
+    ! diag_time(5): wall-clock seconds for setup, line opacity, continuum
+    !   (H- bff + Rayleigh + CIA), clouds (incl. patch copy), radiative transfer
+    double precision,INTENT(INOUT),optional :: diag_time(:)
+    integer(kind=8) :: clk(0:5), clk_rate, clk_rt0
     !double precision,intent(inout)::specflux(:)
     real:: metal,grav,test,tau1
     ! counters
@@ -60,6 +74,7 @@ contains
     ! apart from dust for first patch
     ! and copy to rest of patches before disort
 
+    call system_clock(clk(0), clk_rate)
     call init_all
     !wavenum[nwave],wavelen[nwave])
 
@@ -165,10 +180,12 @@ contains
     
      
     call cpu_time(opstart)
+    call system_clock(clk(1))
     ! now mix the gases in each layer to get optical depth from lines
     do ilayer = 1, nlayers
        call line_mixer(patch(1)%atm(ilayer),patch(1)%atm(ilayer)%opd_lines,ilayer,linelist)
     end do
+    call system_clock(clk(2))
     
     ! get the bff opacities
     if (do_bff .eq. 1) then
@@ -183,6 +200,7 @@ contains
 
     
     call cpu_time(opfinish)
+    call system_clock(clk(3))
     
     
      
@@ -252,6 +270,7 @@ contains
        
     end do ! patch loop
     call cpu_time(cloudfinish)
+    call system_clock(clk(4))
     totcover = sum(patch%cover)
     if (abs(1.0 - totcover) .gt. 0.001) then
        write(*,*) "Patch coverage doesn't sum to unity. Stopping."
@@ -266,11 +285,51 @@ contains
     !       end do
     !    end do
 
+    ! A dummy (1,1,1,1) diag_opd skips the (large) opacity copy, e.g. when
+    ! only stage timings are wanted.
+    if (present(diag_opd)) then
+     if (size(diag_opd,4) == nwave) then
+       do ipatch = 1, npatch
+          do ilayer = 1, nlayers
+             diag_opd(1,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_lines
+             diag_opd(2,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_CIA
+             diag_opd(3,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_rayl
+             diag_opd(4,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_hmbff
+             diag_opd(5,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_ext
+             diag_opd(6,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%opd_scat
+             diag_opd(7,ipatch,ilayer,:) = patch(ipatch)%atm(ilayer)%gg
+          end do
+       end do
+     end if
+    end if
+    if (present(diag_layer)) then
+       diag_layer(:,1) = patch(1)%atm%temp
+       diag_layer(:,2) = patch(1)%atm%press
+       diag_layer(:,3) = patch(1)%atm%dz
+       diag_layer(:,4) = patch(1)%atm%dp
+       diag_layer(:,5) = patch(1)%atm%ndens
+       diag_layer(:,6) = patch(1)%atm%mu
+       diag_layer(:,7) = patch(1)%atm%fH2
+       diag_layer(:,8) = patch(1)%atm%fHe
+       diag_layer(:,9) = patch(1)%atm%fH
+       diag_layer(:,10) = patch(1)%atm%fHmin
+    end if
+    if (present(diag_tlev)) then
+       call set_temp_levels(diag_tlev)
+    end if
+
     ! test line
     call cpu_time(distart)
+    call system_clock(clk_rt0)
 
     
     call run_RT(out_spec(2,:),cl_phot_press,oth_phot_press,cfunc,use_disort,gnostics)
+    call system_clock(clk(5))
+    if (present(diag_time)) then
+       ! diagnostics copy-out between clouds and RT is excluded from RT time
+       diag_time(1:4) = dble(clk(1:4) - clk(0:3)) / dble(clk_rate)
+       diag_time(5) = dble(clk(5) - clk_rt0) / dble(clk_rate)
+    end if
 
     !allocate(out_spec(2,nwave))
     out_spec(1,:) = wavelen
