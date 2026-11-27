@@ -8,12 +8,46 @@
 #
 #SBATCH --job-name=brew_gpu_bench
 #SBATCH --ntasks=1
+#SBATCH --nodes=1
 #SBATCH --cpus-per-task=4
 #SBATCH --gres=gpu:1
 #SBATCH --mem=64G
 #SBATCH --time=00:45:00
 #SBATCH --output=gpu_bench_%j.log
-##SBATCH --partition=<gpu partition>
+#SBATCH --partition=gpu
+
+
+echo "------------------------------------------------------"
+echo "Job is running on nodes: $SLURM_JOB_NODELIST"
+echo "------------------------------------------------------"
+echo "SLURM: submitting host is $SLURM_SUBMIT_HOST"
+echo "SLURM: working directory is $SLURM_SUBMIT_DIR"
+echo "SLURM: job ID is $SLURM_JOB_ID"
+echo "SLURM: job name is $SLURM_JOB_NAME"
+echo "SLURM: partition is $SLURM_JOB_PARTITION"
+echo "SLURM: number of nodes is $SLURM_JOB_NUM_NODES"
+echo "SLURM: tasks per node is $SLURM_NTASKS_PER_NODE"
+echo "------------------------------------------------------"
+
+# --- Conda environment ---
+source /home/bb/miniforge3/etc/profile.d/conda.sh
+conda activate py311
+
+
+# --- Working directory ---
+export WDIR=/home/bb/retrievals/v2_GPU_dev
+
+# Add the working directory to your path
+export PATH=${PATH}:${WDIR}
+# Add WD to LD_LIBRARY_PATH
+# (bash syntax: append to LD_LIBRARY_PATH if it is already set)
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}${WDIR}:/lib64:/usr/local/lib/:/lib64/:/usr/lib64/:/beegfs/car/bb/MultiNest/lib/"
+
+# Add WD to Python path
+export PYTHONPATH=${WDIR}
+
+cd ${WDIR}
+eval `/usr/bin/modulecmd bash load openmpi-5.0.5`
 
 set -euo pipefail
 nvidia-smi
