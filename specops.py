@@ -6,6 +6,32 @@ from forward_model.build.bbconv import convr
 from collections import namedtuple
 from rotBroadInt import rot_int_cmj as rotBroad   
 
+def region_indices(args_instance):
+    """[(logf_flag, scale_flag, indices), ...] for the R-file regions.
+
+    Computed once and cached on args_instance; recomputed if logf_flag or
+    scales are replaced. Same result as recomputing np.unique each call.
+    """
+    logf = args_instance.logf_flag
+    scales = args_instance.scales
+    cache = getattr(args_instance, "_region_cache", None)
+    if cache is None or cache[0] is not logf or cache[1] is not scales:
+        region_flags = np.unique(np.vstack((logf, scales)).T, axis=0)
+        regions = [(lf, sf, np.where((logf == lf) & (scales == sf)))
+                   for lf, sf in region_flags]
+        cache = (logf, scales, regions)
+        args_instance._region_cache = cache
+    return cache[2]
+
+
+def _conv_R(args_instance):
+    """Convolution routine for this run: on the device for the JAX backend."""
+    if getattr(args_instance, "backend", "fortran") == "jax":
+        from forward_model.backends import jax_conv
+        return jax_conv.conv_non_uniform_R
+    return conv_non_uniform_R
+
+
 def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=True,do_conv=True):
 
     """
@@ -115,14 +141,11 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
         if do_conv == True:
             wave=args_instance.obspec[0,:]
             # Non-uniform resolution using user-supplied R file
-            log_f_param = args_instance.logf_flag       
-            scales_param = args_instance.scales
             outspec= np.zeros_like(args_instance.obspec[1,:])
-            
-            region_flags = np.unique(np.vstack((log_f_param, scales_param)).T, axis=0)#get unique values as a 2 column array [logf,scales]
-            #for i,j in region_flags:
-            for logf_flag_val, scale_flag_val in region_flags: #loop thru them, so we get each flags
-                or_indices = np.where( (log_f_param == logf_flag_val) & (scales_param == scale_flag_val) ) #getting wl regions where both conditions are met
+            conv_R = _conv_R(args_instance)
+
+            # R-file regions (unique [logf, scales] flag pairs), cached
+            for logf_flag_val, scale_flag_val, or_indices in region_indices(args_instance):
                 obs_wl_i = args_instance.obspec[0, :]
 
                 R_i = args_instance.R[or_indices]
@@ -130,13 +153,13 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
 
                 if getattr(args_instance, 'conv_mode', None) is None:
                     # Four-column R files contain spectroscopic resolving powers.
-                    spec_i = conv_non_uniform_R(modspec[1, :], modspec[0, :], R_i, wl_i)
+                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_i, wl_i)
                 else:
                     conv_value = args_instance.conv_mode[or_indices]
                     spec_i = np.zeros_like(wl_i)
                     spectroscopy = conv_value == 0
                     if np.any(spectroscopy):
-                        spec_i[spectroscopy] = conv_non_uniform_R(
+                        spec_i[spectroscopy] = conv_R(
                             modspec[1, :], modspec[0, :], R_i[spectroscopy], wl_i[spectroscopy]
                         )
                     for j in np.flatnonzero(conv_value == 1):

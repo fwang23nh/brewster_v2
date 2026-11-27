@@ -300,8 +300,9 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
     sq2pi = math.sqrt(2.0 * PI)
 
     # Vectorised over layers. For each patch the clouds are added in order,
-    # layer by layer, as in the Fortran; sums over the radius grid that the
-    # Fortran does sequentially (the normalisations) are kept sequential.
+    # layer by layer, as in the Fortran. The normalisations are summed over
+    # radius sequentially, as the Fortran does; the opacity sums over radius
+    # are matrix products (agree with the Fortran to ~1e-15).
     for p in range(npatch):
         if not cloudy[p]:
             continue
@@ -331,9 +332,10 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
                 a1 = dr[None, :] / (sq2pi * rr * lr)
                 a2 = -(np.log(rr / rg[:, None])) ** 2 / (2 * lr ** 2)
                 pir2ndz = ndz[:, None] * PI * rr ** 2 * a1 * np.exp(a2)   # (nL, nrad)
-                ext[p, L] += (data[c, 1][None] * pir2ndz[:, None, :]).sum(axis=2)
-                scat[p, L] += (data[c, 0][None] * pir2ndz[:, None, :]).sum(axis=2)
-                cqs[p, L] += (data[c, 2][None] * pir2ndz[:, None, :]).sum(axis=2)
+                # sums over radius as matrix products: (nL, nrad) @ (nrad, nmie)
+                ext[p, L] += pir2ndz @ data[c, 1].T
+                scat[p, L] += pir2ndz @ data[c, 0].T
+                cqs[p, L] += pir2ndz @ data[c, 2].T
             elif sizdist[c] == 1:            # Hansen
                 a = rad[L, c] * 1e-4
                 b = sig[L, c]
@@ -350,14 +352,14 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
                 lg = np.array([math.lgamma(x) for x in (1.0 - (2.0 * b)) / b])
                 ndz = np.exp(logcon + lg - arg3)
                 logcon = (arg3 + np.log(ndz)) - lg
-                base = logcon[:, None] + arg1 + arg2                     # (nL, nrad)
+                base = np.exp(logcon[:, None] + arg1 + arg2)             # (nL, nrad)
                 pir2 = PI * radius ** 2
-                with np.errstate(divide="ignore"):
-                    lext = np.log(data[c, 1] * pir2)[None]
-                    lsca = np.log(data[c, 0] * pir2)[None]
-                ext[p, L] += np.exp(base[:, None, :] + lext).sum(axis=2)
-                scat[p, L] += np.exp(base[:, None, :] + lsca).sum(axis=2)
-                cqs[p, L] += (np.exp(base)[:, None, :] * (data[c, 2] * pir2)[None]).sum(axis=2)
+                # The Fortran sums exp(logcon + arg1 + arg2 + log(Q pi r^2));
+                # factoring the exponential turns the sums over radius into
+                # matrix products (differences at the 1e-16 level).
+                ext[p, L] += base @ (data[c, 1] * pir2).T
+                scat[p, L] += base @ (data[c, 0] * pir2).T
+                cqs[p, L] += base @ (data[c, 2] * pir2).T
     return ext, scat, cqs, cloudy
 
 

@@ -32,6 +32,7 @@ import gas_nonuniform
 import Priors
 from rotBroadInt import rot_int_cmj as rotBroad
 from specops import proc_spec
+from specops import region_indices
 
 
 __author__ = "Fei Wang"
@@ -162,13 +163,8 @@ def lnlike(theta,re_params):
     else:
         #Non-uniform R, the user provides the R file with flags for the number and location of the tolerance and scale parameters
         #the columns of the R file as follows: R, wl, tol_flag,scale_flag
-        log_f_param = args_instance.logf_flag
-        scales_param = args_instance.scales
-        region_flags = np.unique(np.vstack((log_f_param, scales_param)).T, axis=0)#get unique values as a 2 column array [logf,scales]
-        
-        #for i,j in region_flags:
-        for logf_flag_val, scale_flag_val in region_flags: #loop thru them, so we get each flags
-            or_indices = np.where( (log_f_param == logf_flag_val) & (scales_param == scale_flag_val) ) #getting wl regions where both conditions are met
+        # R-file regions (unique [logf, scales] flag pairs), cached on args_instance
+        for logf_flag_val, scale_flag_val, or_indices in region_indices(args_instance):
 
             if (do_fudge == 1) and (logf_flag_val > 0):
                 tol_param_name=f'tolerance_parameter_{int(logf_flag_val)}'
