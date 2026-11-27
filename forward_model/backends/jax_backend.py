@@ -83,8 +83,10 @@ def _reorder_pad(x, perm, C):
     return x
 
 
-@partial(jax.jit, static_argnames=("gnostics", "diag", "do_bff"))
-def _run_chunk(chunk, h2m, p, gnostics, diag, do_bff):
+@partial(jax.jit, static_argnames=("gnostics", "diag", "do_bff", "unroll"))
+def _run_chunk(chunk, h2m, p, gnostics, diag, do_bff, unroll):
+    # unroll (= jax_kernels.SCAN_UNROLL, read while tracing) is a static
+    # argument only so that changing it compiles a new version
     wn, LL, CIA, rb1, rb2, rbf = chunk
     return jax_kernels.chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m,
                                       gnostics, diag, do_bff)
@@ -169,7 +171,8 @@ class JaxBackend(ForwardModelBackend):
 
     def _run(self, p, gnostics, diag, do_bff):
         """Run every chunk; return {name: array} joined along wavenumber."""
-        outs = [_run_chunk(ch, self._h2m, p, gnostics, diag, do_bff)
+        outs = [_run_chunk(ch, self._h2m, p, gnostics, diag, do_bff,
+                           jax_kernels.SCAN_UNROLL)
                 for ch in self._chunks]
         nwave = self.data.nwave
         # wavenumber axis of each output (chunk-level shapes, see jax_kernels)

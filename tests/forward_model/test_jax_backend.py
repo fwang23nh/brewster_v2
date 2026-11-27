@@ -97,6 +97,16 @@ def test_chunking_does_not_change_results():
     np.testing.assert_array_equal(a.cfunc, b.cfunc)
 
 
+def test_scan_unroll_does_not_change_results(monkeypatch):
+    from forward_model.backends import jax_kernels
+    inp = cases.build_case("patchy")
+    data, state = cases.to_backend_inputs(inp)
+    a = JaxBackend(data, chunk_size=1024).compute_spectrum(state).flux
+    monkeypatch.setattr(jax_kernels, "SCAN_UNROLL", 8)
+    b = JaxBackend(data, chunk_size=1024).compute_spectrum(state).flux
+    np.testing.assert_allclose(b, a, rtol=1e-13, atol=0)
+
+
 def test_gas_names_follow_fortran():
     """CH4 is only recognised when the Fortran would recognise it."""
     import utils

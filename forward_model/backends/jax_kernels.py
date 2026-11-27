@@ -3,7 +3,7 @@
 Each function works on one chunk of the working wavenumber grid (shape
 ``(C,)``) and mirrors the Fortran routine named in its docstring. The whole
 chunk pipeline is in :func:`chunk_spectrum`; the backend maps it over chunks
-with ``lax.map`` so only one chunk's working arrays exist at a time.
+chunk by chunk, so only one chunk's working arrays exist at a time.
 
 Requires 64-bit mode (``jax.config.update("jax_enable_x64", True)``), set by
 ``jax_backend`` on import.
@@ -11,11 +11,25 @@ Requires 64-bit mode (``jax.config.update("jax_enable_x64", True)``), set by
 
 from __future__ import annotations
 
+import os
+
 import jax
 import jax.numpy as jnp
 from jax import lax
 
 from . import h2minus
+
+def _env_int(name, default):
+    v = os.environ.get(name, "").strip()
+    return int(v) if v else default
+
+
+# Unroll factor for the sequential loops over layers in the radiative
+# transfer (lax.scan). On a GPU each scan step otherwise runs as its own
+# small kernels; unrolling lets XLA fuse several layers per kernel. Read at
+# trace time, so set $BREWSTER_JAX_UNROLL (or this attribute) before the
+# first call. Results do not depend on it.
+SCAN_UNROLL = _env_int("BREWSTER_JAX_UNROLL", 1)
 
 # gfluxi.f
 UBARI = 0.5
@@ -189,7 +203,7 @@ def _dtridgl(AF, BF, CF, DF):
 
     _, (AS_rest, DS_rest) = lax.scan(back, (as_last, ds_last),
                                      (AF[:-1], BF[:-1], CF[:-1], DF[:-1]),
-                                     reverse=True)
+                                     reverse=True, unroll=SCAN_UNROLL)
     AS = jnp.concatenate([AS_rest, as_last[None]])
     DS = jnp.concatenate([DS_rest, ds_last[None]])
 
@@ -198,7 +212,7 @@ def _dtridgl(AF, BF, CF, DF):
         xk = d - a * xk_prev
         return xk, xk
 
-    _, XK_rest = lax.scan(fwd, DS[0], (AS[1:], DS[1:]))
+    _, XK_rest = lax.scan(fwd, DS[0], (AS[1:], DS[1:]), unroll=SCAN_UNROLL)
     return jnp.concatenate([DS[0][None], XK_rest])
 
 
@@ -294,7 +308,7 @@ def two_stream_upflux(wavenum, level_temp, tau, w0, cosbar, albedo=1e-9):
 
     fpt_top, _ = lax.scan(up, fpt_bottom,
                           (jnp.moveaxis(em2, 1, 0), jnp.moveaxis(src, 1, 0)),
-                          reverse=True)                      # (8, C)
+                          reverse=True, unroll=SCAN_UNROLL)  # (8, C)
     fup = jnp.zeros_like(wavenum)
     for ng in range(8):
         fup = fup + GAUSS_W[ng] * fpt_top[ng]
