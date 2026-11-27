@@ -5,9 +5,12 @@ Two-stream radiative transfer only; ``use_disort=1`` raises an error.
 Design
 ------
 * At construction the large tables are split into wavenumber chunks and
-  copied to the device once, chunk by chunk (so the host never holds a second
-  full copy). Each line-list chunk is laid out ``(npress, ntemps, ngas, C)``
-  so a layer/temperature bracket is one contiguous gather.
+  copied to the device once. Each chunk of the (Fortran-ordered) line list is
+  a contiguous block of host memory, so it is copied as is and reordered on
+  the device to ``(npress, ntemps, ngas, C)``, which makes a layer/temperature
+  bracket one contiguous gather. The host never makes a reordered copy.
+* Chunks are balanced: the grid is split into the fewest chunks no larger than
+  the target size, all of (nearly) equal length, so padding is minimal.
 * Per call, the small per-layer quantities (and the cloud opacities on the
   Mie grid) are computed on the host by ``jax_prep``, which mirrors the
   Fortran including its single-precision steps.
@@ -37,16 +40,29 @@ from . import h2minus, jax_kernels, jax_prep   # noqa: E402
 from .base import AtmosphereState, ForwardModelBackend, OpacityData, SpectrumResult  # noqa: E402
 
 def default_chunk_size(device=None):
-    """Wavenumber points per chunk: $BREWSTER_JAX_CHUNK, else by platform.
+    """Target (maximum) wavenumber points per chunk.
 
-    Small chunks stay in CPU cache; GPUs want larger ones to fill the device.
-    Tune on the target hardware (benchmarks/profile_backends.py).
+    ``$BREWSTER_JAX_CHUNK`` if set (0 = whole grid in one chunk), otherwise
+    by platform: small chunks stay in CPU cache, while GPUs want as many
+    wavelengths in flight as possible. On an A100 80 GB at R100k (179k
+    points, 10 gases) time per call kept falling up to 65536, the largest
+    size tried (benchmarks/profile_backends.py).
     """
     env = os.environ.get("BREWSTER_JAX_CHUNK")
-    if env:
+    if env is not None and env.strip() != "":
         return int(env)
     platform = (device.platform if device is not None else jax.default_backend())
-    return 1024 if platform == "cpu" else 8192
+    return 1024 if platform == "cpu" else 65536
+
+
+def chunk_layout(nwave, target):
+    """(chunk length, number of chunks): fewest chunks no longer than target,
+    of equal length, so at most nchunk-1 padding points. target <= 0 or
+    >= nwave gives a single chunk."""
+    if target is None or target <= 0 or target >= nwave:
+        return nwave, 1
+    nchunk = -(-nwave // target)
+    return -(-nwave // nchunk), nchunk
 
 
 def _pad(a, C):
@@ -55,6 +71,16 @@ def _pad(a, C):
     if n == C:
         return a
     return np.concatenate([a, np.repeat(a[..., -1:], C - n, axis=-1)], axis=-1)
+
+
+@partial(jax.jit, static_argnames=("perm", "C"))
+def _reorder_pad(x, perm, C):
+    """Transpose a chunk on the device, then pad its last axis to C."""
+    x = jnp.transpose(x, perm)
+    pad = C - x.shape[-1]
+    if pad:
+        x = jnp.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, pad)], mode="edge")
+    return x
 
 
 @partial(jax.jit, static_argnames=("gnostics", "diag", "do_bff"))
@@ -73,9 +99,8 @@ class JaxBackend(ForwardModelBackend):
                  device=None):
         super().__init__(data)
         nwave = data.nwave
-        C = int(chunk_size or default_chunk_size(device))
-        C = max(1, min(C, nwave))
-        nchunk = -(-nwave // C)
+        target = default_chunk_size(device) if chunk_size is None else int(chunk_size)
+        C, nchunk = chunk_layout(nwave, target)
         self.chunk_size, self.nchunk = C, nchunk
         self.device = device
 
@@ -89,15 +114,23 @@ class JaxBackend(ForwardModelBackend):
             rb1 = rb2 = np.zeros(nwave, dtype=np.int32)
             rbf = np.zeros(nwave)
         put = partial(jax.device_put, device=device)
+
+        def to_device(block, perm):
+            # A wavenumber slice of a Fortran-ordered array is contiguous;
+            # its transpose is then a C-contiguous view, copied as is.
+            block = np.asarray(block, dtype=np.float32)
+            return _reorder_pad(put(block.T), perm, C)
+
         self._chunks = []
         for k in range(nchunk):
             sl = slice(k * C, min((k + 1) * C, nwave))
-            LLk = _pad(np.asarray(ll[:, :, :, sl], dtype=np.float32), C)
-            LLk = np.ascontiguousarray(LLk.transpose(1, 2, 0, 3))
-            self._chunks.append(tuple(put(x) for x in (
-                _pad(wn[sl], C), LLk,
-                _pad(np.asarray(cia[:, :, sl], dtype=np.float32), C),
-                _pad(rb1[sl], C), _pad(rb2[sl], C), _pad(rbf[sl], C))))
+            # ll[..., sl].T is (n, ntemps, npress, ngas) -> (npress, ntemps, ngas, C)
+            LLk = to_device(ll[:, :, :, sl], (2, 1, 3, 0))
+            # cia[..., sl].T is (n, nciatemps, 4) -> (4, nciatemps, C)
+            CIAk = to_device(cia[:, :, sl], (2, 1, 0))
+            self._chunks.append((put(_pad(wn[sl], C)), LLk, CIAk,
+                                 put(_pad(rb1[sl], C)), put(_pad(rb2[sl], C)),
+                                 put(_pad(rbf[sl], C))))
         self._h2m = tuple(put(jnp.asarray(t)) for t in h2minus.table())
 
     # ------------------------------------------------------------------

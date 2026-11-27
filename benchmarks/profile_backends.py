@@ -47,7 +47,8 @@ def main(argv=None):
     ap.add_argument("--ngas", type=int, default=cases.DEFAULT_NGAS)
     ap.add_argument("--nlayers", type=int, default=64)
     ap.add_argument("--repeat", type=int, default=5)
-    ap.add_argument("--chunks", type=int, nargs="*", default=[None])
+    ap.add_argument("--chunks", type=int, nargs="*", default=[None],
+                    help="target chunk sizes to try (0 = whole grid; default: platform default)")
     ap.add_argument("--gnostics", type=int, default=0, choices=(0, 1))
     ap.add_argument("--skip-fortran", action="store_true")
     ap.add_argument("--json")
@@ -77,7 +78,7 @@ def main(argv=None):
         del fb
 
     for C in a.chunks:
-        C = C or default_chunk_size()
+        C = default_chunk_size() if C is None else C
         t0 = time.perf_counter()
         jb = JaxBackend(data, chunk_size=C)
         t_init = time.perf_counter() - t0
@@ -85,9 +86,10 @@ def main(argv=None):
         flux = jb.compute_spectrum(state, a.gnostics).flux
         t_first = time.perf_counter() - t0
         tj, _ = _time(lambda: jb.compute_spectrum(state, a.gnostics), a.repeat)
-        line = (f"jax chunk={C:<7d} {tj:8.3f} s/call  (setup {t_init:.1f} s, "
-                f"first call incl. compile {t_first:.1f} s)")
-        entry = dict(s_per_call=tj, setup_s=t_init, first_call_s=t_first)
+        line = (f"jax chunk={C:<7d} [{jb.nchunk} x {jb.chunk_size}] {tj:8.3f} s/call  "
+                f"(setup {t_init:.1f} s, first call incl. compile {t_first:.1f} s)")
+        entry = dict(s_per_call=tj, setup_s=t_init, first_call_s=t_first,
+                     nchunk=jb.nchunk, chunk_len=jb.chunk_size)
         if ref is not None:
             err = float(np.max(np.abs(flux / ref - 1)))
             line += f"  max rel diff vs fortran {err:.1e}"

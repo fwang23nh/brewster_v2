@@ -11,6 +11,7 @@ runs without the shared `Linelists/` or `Clouds/` folders.
 | `test_marv_diag.py` | Checks `marv_diag` gives exactly the same output as `marv`, and that the intermediate arrays make sense. |
 | `make_references.py` | Saves Fortran reference outputs (spectra and intermediate arrays) as `.npz`, for machines without the Fortran build. |
 | `../../benchmarks/profile_forward.py` | Wall-clock timing for each stage, at any R or wavelength range. |
+| `../../benchmarks/profile_likelihood.py` | Times the whole likelihood (`lnlike`) for a realistic retrieval set-up (L dwarf-like, Mie clouds, R-file), split into modelspec's Python, the forward model, `proc_spec` (convolution) and the rest. Synthetic or real opacities. |
 | `../../benchmarks/profile_backends.py` | Times Fortran against JAX (GPU if available), checks they agree, and sweeps chunk sizes. Comes with a SLURM GPU example. |
 | `test_jax_backend.py` | Checks the JAX backend against the Fortran at every stage (layer quantities, each opacity, clouds, two-stream RT, photospheres, contribution function), plus chunking and gas-name handling. Skipped if JAX isn't installed. |
 | `test_backends.py` | Checks the backend interface: the registry, per-process caching, and that the Fortran backend matches `marv` exactly. |

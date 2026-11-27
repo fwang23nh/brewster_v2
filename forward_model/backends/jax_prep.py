@@ -299,77 +299,83 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
     lam_um = miewave * 1e4
     sq2pi = math.sqrt(2.0 * PI)
 
+    # Vectorised over layers. For each patch the clouds are added in order,
+    # layer by layer, as in the Fortran; sums over the radius grid that the
+    # Fortran does sequentially (the normalisations) are kept sequential.
     for p in range(npatch):
         if not cloudy[p]:
             continue
-        for l in range(nl):
-            for c in range(ncloud):
-                if cloudmap[p, c] == 0:
-                    continue                 # dtau1 stays 0 for this patch
-                dtau = prof[l, c]
-                if not dtau > 1e-6:
-                    continue
-                if _is_powerlaw(cloud_opaname[c]):
-                    e = dtau * lam_um ** sig[l, c]
-                    ext[p, l] += e
-                    scat[p, l] += e * rad[l, c]
-                elif sizdist[c] == 2:        # log-normal
-                    rsig = 1.0 + (sig[l, c] * 4)
-                    rg = rad[l, c] * E4_SINGLE
-                    lr = math.log(rsig)
-                    a1 = dr / (sq2pi * radius * lr)
-                    a2 = -(np.log(radius / rg)) ** 2 / (2 * lr ** 2)
-                    norm = 0.0
-                    q = PI * radius ** 2 * data[c, 1, loc1, :]
-                    for i in range(nrad):
-                        norm = norm + (q[i] * a1[i] * math.exp(a2[i]))
-                    ndz = dtau / norm
-                    rr = mierad
-                    a1 = dr / (sq2pi * rr * lr)
-                    a2 = -(np.log(rr / rg)) ** 2 / (2 * lr ** 2)
-                    pir2ndz = ndz * PI * rr ** 2 * a1 * np.exp(a2)      # (nrad,)
-                    ext[p, l] += (data[c, 1] * pir2ndz).sum(axis=1)
-                    scat[p, l] += (data[c, 0] * pir2ndz).sum(axis=1)
-                    cqs[p, l] += (data[c, 2] * pir2ndz).sum(axis=1)
-                elif sizdist[c] == 1:        # Hansen
-                    a = rad[l, c] * 1e-4
-                    b = sig[l, c]
-                    rr = radius
-                    arg1 = (-rr / (a * b)) + np.log(dr)
-                    arg2 = ((1.0 - 3.0 * b) / b) * np.log(rr)
-                    argext = np.log(data[c, 1, loc1, :] * PI * rr ** 2.0)
-                    bot = 0.0
-                    terms = np.exp(arg1 + arg2 + argext)
-                    for i in range(nrad):
-                        bot = bot + terms[i]
-                    logcon = math.log(dtau / bot)
-                    arg3 = (((2.0 * b) - 1.0) / b) * math.log(a * b)
-                    lg = math.lgamma((1.0 - (2.0 * b)) / b)
-                    ndz = math.exp(logcon + lg - arg3)
-                    logcon = (arg3 + math.log(ndz)) - lg
-                    base = logcon + arg1 + arg2                       # (nrad,)
-                    pir2 = PI * rr ** 2
-                    ext[p, l] += np.exp(base + np.log(data[c, 1] * pir2)).sum(axis=1)
-                    scat[p, l] += np.exp(base + np.log(data[c, 0] * pir2)).sum(axis=1)
-                    cqs[p, l] += (np.exp(base) * (data[c, 2] * pir2)).sum(axis=1)
+        for c in range(ncloud):
+            if cloudmap[p, c] == 0:
+                continue                     # dtau1 stays 0 for this patch
+            L = np.nonzero(prof[:, c] > 1e-6)[0]
+            if L.size == 0:
+                continue
+            dtau = prof[L, c]
+            if _is_powerlaw(cloud_opaname[c]):
+                e = dtau[:, None] * lam_um[None, :] ** sig[L, c][:, None]
+                ext[p, L] += e
+                scat[p, L] += e * rad[L, c][:, None]
+            elif sizdist[c] == 2:            # log-normal
+                rsig = 1.0 + (sig[L, c] * 4)
+                rg = rad[L, c] * E4_SINGLE
+                lr = np.log(rsig)[:, None]
+                a1 = dr[None, :] / (sq2pi * radius[None, :] * lr)
+                a2 = -(np.log(radius[None, :] / rg[:, None])) ** 2 / (2 * lr ** 2)
+                q = PI * radius ** 2 * data[c, 1, loc1, :]
+                norm = np.zeros(L.size)
+                for i in range(nrad):
+                    norm = norm + (q[i] * a1[:, i] * np.exp(a2[:, i]))
+                ndz = dtau / norm
+                rr = mierad[None, :]
+                a1 = dr[None, :] / (sq2pi * rr * lr)
+                a2 = -(np.log(rr / rg[:, None])) ** 2 / (2 * lr ** 2)
+                pir2ndz = ndz[:, None] * PI * rr ** 2 * a1 * np.exp(a2)   # (nL, nrad)
+                ext[p, L] += (data[c, 1][None] * pir2ndz[:, None, :]).sum(axis=2)
+                scat[p, L] += (data[c, 0][None] * pir2ndz[:, None, :]).sum(axis=2)
+                cqs[p, L] += (data[c, 2][None] * pir2ndz[:, None, :]).sum(axis=2)
+            elif sizdist[c] == 1:            # Hansen
+                a = rad[L, c] * 1e-4
+                b = sig[L, c]
+                rr = radius[None, :]
+                arg1 = (-rr / (a * b)[:, None]) + np.log(dr)[None, :]
+                arg2 = ((1.0 - 3.0 * b) / b)[:, None] * np.log(rr)
+                argext = np.log(data[c, 1, loc1, :] * PI * radius ** 2.0)[None, :]
+                terms = np.exp(arg1 + arg2 + argext)
+                bot = np.zeros(L.size)
+                for i in range(nrad):
+                    bot = bot + terms[:, i]
+                logcon = np.log(dtau / bot)
+                arg3 = (((2.0 * b) - 1.0) / b) * np.log(a * b)
+                lg = np.array([math.lgamma(x) for x in (1.0 - (2.0 * b)) / b])
+                ndz = np.exp(logcon + lg - arg3)
+                logcon = (arg3 + np.log(ndz)) - lg
+                base = logcon[:, None] + arg1 + arg2                     # (nL, nrad)
+                pir2 = PI * radius ** 2
+                with np.errstate(divide="ignore"):
+                    lext = np.log(data[c, 1] * pir2)[None]
+                    lsca = np.log(data[c, 0] * pir2)[None]
+                ext[p, L] += np.exp(base[:, None, :] + lext).sum(axis=2)
+                scat[p, L] += np.exp(base[:, None, :] + lsca).sum(axis=2)
+                cqs[p, L] += (np.exp(base)[:, None, :] * (data[c, 2] * pir2)[None]).sum(axis=2)
     return ext, scat, cqs, cloudy
 
 
-def mie_rebin_indices(miewave, wavenum):
-    """clouds_mod rebinning indices/weights (Mie grid -> working grid)."""
+def mie_rebin_indices(miewave, wavenum, block=8192):
+    """clouds_mod rebinning indices/weights (Mie grid -> working grid).
+
+    Vectorised version of the Fortran loop (minloc = first minimum, as
+    np.argmin); identical results.
+    """
     miewaven = 1.0 / np.asarray(miewave, dtype=f64)
     wavenum = np.asarray(wavenum, dtype=f64)
     n = wavenum.size
-    w1 = np.empty(n, dtype=np.int32)
-    w2 = np.empty(n, dtype=np.int32)
-    fac = np.empty(n)
-    for i in range(n):
-        o1 = int(np.argmin(np.abs(miewaven - wavenum[i])))
-        if miewaven[o1] < wavenum[i]:
-            o2 = o1 + 1
-        else:
-            o2 = o1
-            o1 = o2 - 1
-        w1[i], w2[i] = o1, o2
-        fac[i] = (wavenum[i] - miewaven[o1]) / (miewaven[o2] - miewaven[o1])
-    return w1, w2, fac
+    o1 = np.empty(n, dtype=np.int64)
+    for s in range(0, n, block):
+        w = wavenum[s:s + block]
+        o1[s:s + block] = np.argmin(np.abs(miewaven[None, :] - w[:, None]), axis=1)
+    below = miewaven[o1] < wavenum
+    w1 = np.where(below, o1, o1 - 1)
+    w2 = np.where(below, o1 + 1, o1)
+    fac = (wavenum - miewaven[w1]) / (miewaven[w2] - miewaven[w1])
+    return w1.astype(np.int32), w2.astype(np.int32), fac
