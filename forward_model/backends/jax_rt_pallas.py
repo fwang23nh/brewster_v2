@@ -31,6 +31,7 @@ import jax
 import jax.numpy as jnp
 from jax import lax
 from jax.experimental import pallas as pl
+from jax.experimental.pallas import triton as pltriton
 
 from . import jax_kernels as K
 
@@ -198,6 +199,10 @@ def two_stream_upflux(wavenum, level_temp, tau, w0, cosbar, albedo=1e-9,
         in_specs=[spec(nl + 1), spec(nl), spec(nl), spec(nl)],
         out_specs=(pl.BlockSpec((block,), lambda i: (i,)), spec(2 * nl), spec(2 * nl)),
         interpret=interpret,
+        # Ask for the Triton backend explicitly: without compiler params some
+        # JAX versions (e.g. 0.10.2) default to Mosaic GPU and, if that is
+        # not available, fail with "Cannot lower pallas_call on platform: gpu"
+        compiler_params=pltriton.CompilerParams(num_warps=4, num_stages=1),
         name="brewster_two_stream",
     )(B, tau, w0, cosbar)
     return fup[:C]
