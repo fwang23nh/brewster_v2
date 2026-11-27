@@ -199,7 +199,8 @@ def main(argv=None):
     fm = backends.backend_for(args)
     fm.compute_spectrum = timer.wrap("forward", fm.compute_spectrum)
     timer.t.clear()
-    print(f"first call (backend set-up + compile): {t_first:.2f} s   lnlike = {first:.6g}")
+    print(f"first call (backend set-up + compile): {t_first:.2f} s   lnlike = {first:.6g}"
+          + (f"   RT: {fm.rt}" if hasattr(fm, "rt") else ""))
 
     totals = []
     for _ in range(a.ncalls):

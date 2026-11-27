@@ -12,11 +12,11 @@ runs without the shared `Linelists/` or `Clouds/` folders.
 | `make_references.py` | Saves Fortran reference outputs (spectra and intermediate arrays) as `.npz`, for machines without the Fortran build. |
 | `../../benchmarks/profile_forward.py` | Wall-clock timing for each stage, at any R or wavelength range. |
 | `../../benchmarks/profile_likelihood.py` | Times the whole likelihood (`lnlike`) for a realistic retrieval set-up (L dwarf-like, Mie clouds, R-file), split into modelspec's Python, the forward model, `proc_spec` (convolution) and the rest. Synthetic or real opacities. |
-| `../../benchmarks/profile_jax_stages.py` | Times each stage of the JAX forward model on the device (lines, CIA, Rayleigh, H⁻, clouds, RT, the fused chunk, the whole call), with a sweep of the RT's scan unroll factor (`$BREWSTER_JAX_UNROLL`). Optional JAX profiler trace. |
+| `../../benchmarks/profile_jax_stages.py` | Times each stage of the JAX forward model on the device (lines, CIA, Rayleigh, H⁻, clouds, RT, the fused chunk, the whole call), with a sweep of the XLA RT's scan unroll factor (`$BREWSTER_JAX_UNROLL`) and of the Pallas RT kernel's block size. Optional JAX profiler trace. `benchmarks/gpu_rt_kernel_slurm.sh` runs it, the likelihood profile and the throughput test on a UH A100. |
 | `../../benchmarks/throughput_ranks.py` | Likelihoods per second with several MPI ranks sharing one GPU (`mpirun -np N`). `benchmarks/gpu_stages_ranks_slurm.sh` runs both on a UH A100. |
 | `../../benchmarks/profile_backends.py` | Times Fortran against JAX (GPU if available), checks they agree, and sweeps chunk sizes. Comes with a SLURM GPU example. |
 | `../test_convolution.py` | Checks the JAX instrumental convolution (`forward_model/backends/jax_conv.py`, used by `proc_spec` when `backend="jax"`) against `specops.conv_non_uniform_R`, including its fall-backs, and the cached R-file regions. |
-| `test_jax_backend.py` | Checks the JAX backend against the Fortran at every stage (layer quantities, each opacity, clouds, two-stream RT, photospheres, contribution function), plus chunking and gas-name handling. Skipped if JAX isn't installed. |
+| `test_jax_backend.py` | Checks the JAX backend (both two-stream solvers: XLA and the Pallas kernel, the latter through the Pallas interpreter on CPU) against the Fortran at every stage (layer quantities, each opacity, clouds, two-stream RT, photospheres, contribution function), plus chunking and gas-name handling. Skipped if JAX isn't installed. |
 | `test_backends.py` | Checks the backend interface: the registry, per-process caching, and that the Fortran backend matches `marv` exactly. |
 | `../test_get_opacities.py` | Checks the vectorised `utils.get_opacities` against the original loops. |
 

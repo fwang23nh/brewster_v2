@@ -18,6 +18,11 @@ Design
   (``jax_kernels.chunk_spectrum``, compiled once for the chunk shape), so the
   working memory is set by the chunk size, not by the full grid. Chunks are
   dispatched asynchronously, so the device stays busy.
+* The two-stream RT, most of the device time at high resolution, runs on a
+  GPU as one Pallas kernel (``jax_rt_pallas``) that walks the layers per
+  wavenumber; elsewhere, or if that kernel fails its start-up check, as the
+  XLA version in ``jax_kernels``. ``rt=`` or ``$BREWSTER_JAX_RT`` override
+  ("xla", "pallas", "pallas_interpret").
 
 64-bit mode is switched on when this module is imported, as the radiative
 transfer needs double precision.
@@ -26,6 +31,7 @@ transfer needs double precision.
 from __future__ import annotations
 
 import os
+import warnings
 from functools import partial
 
 import numpy as np
@@ -83,13 +89,64 @@ def _reorder_pad(x, perm, C):
     return x
 
 
-@partial(jax.jit, static_argnames=("gnostics", "diag", "do_bff", "unroll"))
-def _run_chunk(chunk, h2m, p, gnostics, diag, do_bff, unroll):
+@partial(jax.jit, static_argnames=("gnostics", "diag", "do_bff", "rt", "unroll"))
+def _run_chunk(chunk, h2m, p, gnostics, diag, do_bff, rt, unroll):
     # unroll (= jax_kernels.SCAN_UNROLL, read while tracing) is a static
     # argument only so that changing it compiles a new version
     wn, LL, CIA, rb1, rb2, rbf = chunk
     return jax_kernels.chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m,
-                                      gnostics, diag, do_bff)
+                                      gnostics, diag, do_bff, rt)
+
+
+RT_CHOICES = ("auto", "xla", "pallas", "pallas_interpret")
+
+
+def _pallas_rt_works(device):
+    """Compile the Pallas RT kernel on ``device`` and check it against the
+    XLA version on a small, realistic column set. Returns (ok, message)."""
+    try:
+        from . import jax_rt_pallas
+        rng = np.random.default_rng(0)
+        nl, C = 24, 300
+        wn = np.linspace(500.0, 10000.0, C)
+        lt = np.linspace(300.0, 3500.0, nl + 1)
+        dtau = 10.0 ** np.linspace(-4, 0.5, nl)[:, None] * (1 + rng.random((nl, C)))
+        w0 = rng.uniform(0.0, 0.9, (nl, C))
+        cb = rng.uniform(0.0, 0.8, (nl, C))
+        args = [jax.device_put(np.asarray(x), device) for x in (wn, lt, dtau, w0, cb)]
+        ref = np.asarray(jax_kernels.two_stream_upflux(*args))
+        out = np.asarray(jax_rt_pallas.two_stream_upflux(*args))
+        err = float(np.max(np.abs(out / ref - 1)))
+        if not np.isfinite(err) or err > 1e-9:
+            return False, f"disagrees with the XLA RT (max rel diff {err:.1e})"
+        return True, f"max rel diff vs XLA RT {err:.1e}"
+    except Exception as exc:                      # compile or runtime failure
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def choose_rt(device=None, rt=None):
+    """Which two-stream solver to use: ``rt`` if given, else $BREWSTER_JAX_RT,
+    else "auto" = the Pallas kernel on a GPU if it compiles and agrees with
+    the XLA version (checked once), otherwise XLA."""
+    rt = rt or os.environ.get("BREWSTER_JAX_RT", "").strip() or "auto"
+    if rt not in RT_CHOICES:
+        raise ValueError(f"unknown RT solver {rt!r}; choose from {RT_CHOICES}")
+    if rt != "auto":
+        return rt
+    platform = (device.platform if device is not None else jax.default_backend())
+    if platform != "gpu":
+        return "xla"
+    key = device if device is not None else jax.devices()[0]
+    if key not in _PALLAS_CHECKED:
+        ok, msg = _pallas_rt_works(device)
+        _PALLAS_CHECKED[key] = ok
+        if not ok:
+            warnings.warn("Pallas two-stream kernel unavailable, using the XLA "
+                          f"version: {msg}")
+    return "pallas" if _PALLAS_CHECKED[key] else "xla"
+
+
+_PALLAS_CHECKED = {}
 
 
 class JaxBackend(ForwardModelBackend):
@@ -98,13 +155,14 @@ class JaxBackend(ForwardModelBackend):
     name = "jax"
 
     def __init__(self, data: OpacityData, chunk_size: int | None = None,
-                 device=None):
+                 device=None, rt: str | None = None):
         super().__init__(data)
         nwave = data.nwave
         target = default_chunk_size(device) if chunk_size is None else int(chunk_size)
         C, nchunk = chunk_layout(nwave, target)
         self.chunk_size, self.nchunk = C, nchunk
         self.device = device
+        self.rt = choose_rt(device, rt)
 
         wn = np.asarray(data.wavenum, dtype=np.float64)
         ll = np.asarray(data.linelist)          # (ngas, npress, ntemps, nwave)
@@ -172,7 +230,7 @@ class JaxBackend(ForwardModelBackend):
     def _run(self, p, gnostics, diag, do_bff):
         """Run every chunk; return {name: array} joined along wavenumber."""
         outs = [_run_chunk(ch, self._h2m, p, gnostics, diag, do_bff,
-                           jax_kernels.SCAN_UNROLL)
+                           self.rt, jax_kernels.SCAN_UNROLL)
                 for ch in self._chunks]
         nwave = self.data.nwave
         # wavenumber axis of each output (chunk-level shapes, see jax_kernels)

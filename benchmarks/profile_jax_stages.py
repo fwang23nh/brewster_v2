@@ -12,7 +12,9 @@ with ``block_until_ready``:
   rayleigh       Rayleigh scattering
   hmbff          H- bound-free/free-free and H2- free-free
   clouds         Mie-grid -> working-grid rebinning
-  RT             two-stream (gfluxi/dsolver/dtridgl), all patches
+  RT             two-stream (gfluxi/dsolver/dtridgl), all patches: the XLA
+                 version, and the single Pallas kernel (jax_rt_pallas) for
+                 each --blocks size
   whole chunk    the fused pipeline as the backend runs it (sum over chunks)
   compute_spectrum   the backend call, host prep and copies included
 
@@ -60,6 +62,9 @@ def main(argv=None):
                     help="target chunk size (0 = whole grid; default: platform default)")
     ap.add_argument("--repeat", type=int, default=10)
     ap.add_argument("--unroll", type=int, nargs="*", default=[1, 2, 4, 8])
+    ap.add_argument("--blocks", type=int, nargs="*", default=[64, 128, 256],
+                    help="Pallas RT block sizes to try (wavenumbers per program)")
+    ap.add_argument("--no-pallas", dest="no_pallas", action="store_true")
     ap.add_argument("--trace", help="directory for a JAX profiler trace")
     ap.add_argument("--json")
     a = ap.parse_args(argv)
@@ -113,11 +118,11 @@ def main(argv=None):
             return K.two_stream_upflux(wn, level_temp, ext, w0, cosbar)
         return jax.jit(rt)
 
-    def make_whole():
+    def make_whole(rt="xla"):
         def whole(ch, p):
             wn, LL, CIA, rb1, rb2, rbf = ch
             return K.chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m,
-                                    False, False, do_bff)
+                                    False, False, do_bff, rt)
         return jax.jit(whole)
 
     # RT inputs per chunk and patch, built as in chunk_spectrum
@@ -155,7 +160,7 @@ def main(argv=None):
         rt_times[u] = _median_time(lambda: sync([rt(*x) for x in rt_in]), a.repeat)
         whole = make_whole()
         whole_times[u] = _median_time(over_chunks(lambda ch: whole(ch, p)), a.repeat)
-        jb2 = JaxBackend(data, chunk_size=a.chunk)      # compiles with this unroll
+        jb2 = JaxBackend(data, chunk_size=a.chunk, rt="xla")   # compiles with this unroll
         flux = jb2.compute_spectrum(state).flux
         cs_times[u] = _median_time(lambda: jb2.compute_spectrum(state), a.repeat)
         if ref is None:
@@ -165,6 +170,29 @@ def main(argv=None):
             raise RuntimeError(f"unroll={u} changes the spectrum by {diff:.1e}")
         del jb2
     K.SCAN_UNROLL = default_unroll
+
+    # ---- the single-kernel (Pallas) RT ----
+    pallas = {}
+    if not a.no_pallas:
+        from forward_model.backends import jax_rt_pallas as P
+        interp = dev.platform != "gpu"
+        for blk in a.blocks:
+            try:
+                f = jax.jit(lambda *x, blk=blk: P.two_stream_upflux(
+                    *x, interpret=interp, block=blk))
+                pallas[f"RT block={blk}"] = _median_time(
+                    lambda: sync([f(*x) for x in rt_in]), a.repeat)
+            except Exception as exc:
+                print(f"Pallas RT, block {blk}: FAILED  {type(exc).__name__}: {exc}")
+        if pallas:
+            rt_mode = "pallas_interpret" if interp else "pallas"
+            whole = make_whole(rt_mode)
+            pallas["whole chunk"] = _median_time(over_chunks(lambda ch: whole(ch, p)), a.repeat)
+            jp = JaxBackend(data, chunk_size=a.chunk, rt=rt_mode)
+            flux = jp.compute_spectrum(state).flux
+            pallas["compute_spectrum"] = _median_time(lambda: jp.compute_spectrum(state), a.repeat)
+            pallas_diff = float(np.max(np.abs(flux / ref - 1)))
+            del jp
 
     u0 = a.unroll[0]
     nl, ng, C = a.nlayers, a.ngas, jb.chunk_size
@@ -183,9 +211,15 @@ def main(argv=None):
         print(f"{u:6d} {1e3 * rt_times[u]:9.2f} {1e3 * whole_times[u]:12.2f} "
               f"{1e3 * cs_times[u]:17.2f}")
 
+    if pallas:
+        print(f"\nPallas single-kernel RT (block = wavenumbers per program), ms/call:")
+        for k, v in pallas.items():
+            print(f"  {k:20s} {1e3 * v:9.2f}")
+        print(f"  spectrum vs XLA RT: max rel diff {pallas_diff:.1e}")
+
     if a.trace:
         K.SCAN_UNROLL = default_unroll
-        jt = JaxBackend(data, chunk_size=a.chunk)
+        jt = JaxBackend(data, chunk_size=a.chunk)   # default RT for this device
         jt.compute_spectrum(state)
         with jax.profiler.trace(a.trace):
             for _ in range(3):
@@ -197,7 +231,8 @@ def main(argv=None):
                    host=platform.node(), jax_device=f"{dev.platform}:{dev.device_kind}",
                    stages_s=res, rt_s={str(k): v for k, v in rt_times.items()},
                    whole_chunk_s={str(k): v for k, v in whole_times.items()},
-                   compute_spectrum_s={str(k): v for k, v in cs_times.items()})
+                   compute_spectrum_s={str(k): v for k, v in cs_times.items()},
+                   pallas_s=pallas, pallas_max_rel_diff=pallas_diff if pallas else None)
         with open(a.json, "w") as f:
             json.dump(out, f, indent=2)
         print(f"wrote {a.json}")

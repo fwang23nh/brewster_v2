@@ -77,7 +77,10 @@ def main(argv=None):
             import jax
             d = jax.devices()[0]
             dev = f"{d.platform}:{d.device_kind}"
-        print(f"backend={a.backend} R={a.R:g} {a.w1}-{a.w2} um, {size} rank(s) on {dev or 'CPU'}")
+        from forward_model import backends
+        rt = getattr(backends.backend_for(args), "rt", "-")
+        print(f"backend={a.backend} (RT: {rt}) R={a.R:g} {a.w1}-{a.w2} um, "
+              f"{size} rank(s) on {dev or 'CPU'}")
         for r in per_rank:
             print(f"  rank {r['rank']}: {r['calls']} calls in {r['elapsed']:.1f} s, "
                   f"median {1e3 * r['median_call_s']:.1f} ms/call, lnlike {r['lnlike']:.6g}")
@@ -90,4 +93,12 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException:
+        # one rank failing (e.g. out of GPU memory) must not leave the others
+        # waiting at a barrier until the job's time limit
+        import traceback
+        traceback.print_exc()
+        from mpi4py import MPI
+        MPI.COMM_WORLD.Abort(1)

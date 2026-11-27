@@ -88,6 +88,45 @@ def test_two_stream_exact_with_fortran_opacities():
     assert maxrel(flux, ref["flux"]) < 1e-11
 
 
+def _pallas_mode():
+    # the real kernel on a GPU; the Pallas interpreter elsewhere
+    return "pallas" if jax.default_backend() == "gpu" else "pallas_interpret"
+
+
+def test_pallas_two_stream_with_fortran_opacities():
+    """The single-kernel RT agrees with the Fortran to rounding as well."""
+    import jax.numpy as jnp
+    from forward_model.backends import jax_rt_pallas as P
+    inp = cases.build_case("mie_hansen_grey")
+    ref = cases.run_fortran(inp, diag=True)
+    o = {k: ref[f"opd_{k}"][0] for k in cases.DIAG_OPD_NAMES}
+    ext = (((o["cloud_ext"] + o["lines"]) + o["cia"]) + o["rayleigh"]) + o["hmbff"]
+    scat = o["cloud_scat"] + o["rayleigh"]
+    fup = P.two_stream_upflux(jnp.asarray(inp["wavenum"]), jnp.asarray(ref["level_temp"]),
+                              jnp.asarray(ext), jnp.asarray(scat / ext),
+                              jnp.asarray(o["cloud_gg"]),
+                              interpret=(_pallas_mode() == "pallas_interpret"))
+    flux = np.asarray(fup) * np.float64(np.float32(inp["R2D2"]))
+    assert maxrel(flux, ref["flux"]) < 1e-11
+
+
+@pytest.mark.parametrize("name", cases.CASE_NAMES)
+def test_pallas_rt_matches_xla_rt(name):
+    data, state = cases.to_backend_inputs(cases.build_case(name))
+    a = JaxBackend(data, chunk_size=1000, rt="xla").compute_spectrum(state).flux
+    b = JaxBackend(data, chunk_size=1000, rt=_pallas_mode()).compute_spectrum(state).flux
+    assert maxrel(b, a) < 1e-11
+
+
+def test_rt_choice():
+    from forward_model.backends.jax_backend import choose_rt
+    assert choose_rt(rt="xla") == "xla"
+    with pytest.raises(ValueError):
+        choose_rt(rt="cuda")
+    if jax.default_backend() == "cpu":
+        assert choose_rt() == "xla"          # auto: Pallas only on a GPU
+
+
 def test_chunking_does_not_change_results():
     inp = cases.build_case("patchy")
     data, state = cases.to_backend_inputs(inp)

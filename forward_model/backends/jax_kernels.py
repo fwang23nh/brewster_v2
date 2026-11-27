@@ -12,6 +12,7 @@ Requires 64-bit mode (``jax.config.update("jax_enable_x64", True)``), set by
 from __future__ import annotations
 
 import os
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -343,13 +344,23 @@ def contribution_function(wavenum, temp, ext):
 # One chunk, all stages
 # ---------------------------------------------------------------------------
 
-def chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m, gnostics, diag, do_bff):
+def chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m, gnostics, diag, do_bff,
+                   rt="xla"):
     """Spectrum and diagnostics for one chunk of wavenumbers.
 
     wn (C,), LL (npress, ntemps, ngas, C) float32, CIA (4, nciatemps, C),
     rb1/rb2/rbf (C,) Mie rebinning; ``p`` is a dict of per-call arrays from
     jax_prep (layers, brackets, Mie-grid cloud opacities, patch covers).
+    ``rt`` picks the two-stream solver: "xla" (two_stream_upflux here),
+    "pallas" (the single GPU kernel in jax_rt_pallas) or "pallas_interpret"
+    (that kernel through the Pallas interpreter, for testing on CPU).
     """
+    if rt == "xla":
+        upflux = two_stream_upflux
+    else:
+        from . import jax_rt_pallas
+        upflux = partial(jax_rt_pallas.two_stream_upflux,
+                         interpret=(rt == "pallas_interpret"))
     li = jnp.arange(p["temp"].shape[0])
     lines = line_opacity(LL[li, p["la"]], LL[li, p["lb"]], LL[li, p["lc"]],
                          p["lfac"], p["colfac"])
@@ -374,7 +385,7 @@ def chunk_spectrum(wn, LL, CIA, rb1, rb2, rbf, p, h2m, gnostics, diag, do_bff):
         scat = cscat[ip] + rayl
         w0 = scat / ext
         cosbar = jnp.where(p["cloudy"][ip], cgg[ip], 0.0)
-        fup = two_stream_upflux(wn, p["level_temp"], ext, w0, cosbar)
+        fup = upflux(wn, p["level_temp"], ext, w0, cosbar)
         spectrum = spectrum + fup * p["cover"][ip]
         if gnostics:
             clp.append(photosphere(cext[ip], p["p_top"], p["dp"]))
