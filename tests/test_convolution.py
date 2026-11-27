@@ -52,3 +52,20 @@ def test_region_indices_cached_and_correct():
     assert specops.region_indices(args) is regions          # cached
     args.scales = scales.copy()
     assert specops.region_indices(args) is not regions      # recomputed if replaced
+
+
+def test_jax_convolution_cache_follows_grid_changes():
+    """Regions alternate and the model grid shifts (dlambda/vrad): no stale windows."""
+    rng = np.random.default_rng(5)
+    wl = _grid(3, 6, 30000)
+    fl = 1e-15 * (1 + 0.5 * np.sin(wl * 300))
+    regions = [np.sort(rng.uniform(a, b, 300)) for a, b in ((3.1, 4), (4.2, 5.9))]
+    Rs = [np.full(300, 2700.0), rng.uniform(80, 3000, 300)]
+    for shift in (0.0, 0.0, 1e-4, 1e-4, -3e-4):
+        for obs, R in zip(regions, Rs):
+            ref = specops.conv_non_uniform_R(fl, wl + shift, R, obs)
+            out = jax_conv.conv_non_uniform_R(fl, wl + shift, R, obs)
+            np.testing.assert_allclose(out, ref, rtol=1e-13, atol=0)
+    obs, R = regions[0], Rs[0]
+    np.testing.assert_allclose(jax_conv.conv_non_uniform_R(2 * fl, wl, R, obs),
+                               specops.conv_non_uniform_R(2 * fl, wl, R, obs), rtol=1e-13)
