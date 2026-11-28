@@ -53,6 +53,22 @@ python -c "import jax; print(jax.__version__, jax.devices())"
 # several JAX processes on one GPU: don't let each grab 75% of its memory
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
+# quick check: rotational broadening (vsini) on the GPU vs rotBroadInt
+# (with the JAX backend on a GPU, proc_spec uses the JAX version; set
+# BREWSTER_JAX_ROTBROAD=0 and add -x BREWSTER_JAX_ROTBROAD below to turn it off)
+python - <<'PY'
+import time, numpy as np
+from rotBroadInt import rot_int_cmj as ref
+from forward_model.backends.jax_rotbroad import rot_int_cmj
+wl = np.exp(np.linspace(np.log(2.85), np.log(5.17), 17866))
+fl = 1e-15 * (1 + 0.5 * np.sin(300 * wl))
+rot_int_cmj(wl, fl, 20.0)
+t = time.perf_counter(); [rot_int_cmj(wl, fl, 20.0 + i) for i in range(20)]; tj = (time.perf_counter() - t) / 20
+t = time.perf_counter(); a = ref(wl, fl, 20.0); tn = time.perf_counter() - t
+d = np.max(np.abs(rot_int_cmj(wl, fl, 20.0) / a - 1))
+print(f"rotational broadening at R30K: JAX {1e3*tj:.1f} ms, rotBroadInt {1e3*tn:.1f} ms, max rel diff {d:.1e}")
+PY
+
 start=$(date +%s)
 mpirun -np ${SLURM_NTASKS} -x PATH -x PYTHONPATH -x LD_LIBRARY_PATH \
     -x XLA_PYTHON_CLIENT_PREALLOCATE \

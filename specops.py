@@ -24,6 +24,32 @@ def region_indices(args_instance):
     return cache[2]
 
 
+_ROT_BROAD = {}
+
+
+def _rot_broad(args_instance):
+    """Rotational broadening: the JAX version (all 500 disk bins on the
+    device) when the JAX backend runs on a GPU, otherwise rotBroadInt (the
+    JAX version is slower than NumPy on a CPU). $BREWSTER_JAX_ROTBROAD=1/0
+    forces it on/off with the JAX backend."""
+    if getattr(args_instance, "backend", "fortran") != "jax":
+        return rotBroad
+    import os
+    env = os.environ.get("BREWSTER_JAX_ROTBROAD", "").strip()
+    if env not in _ROT_BROAD:
+        if env in ("0", "1"):
+            use = env == "1"
+        else:
+            import jax
+            use = jax.default_backend() == "gpu"
+        if use:
+            from forward_model.backends import jax_rotbroad
+            _ROT_BROAD[env] = jax_rotbroad.rot_int_cmj
+        else:
+            _ROT_BROAD[env] = rotBroad
+    return _ROT_BROAD[env]
+
+
 def _conv_R(args_instance):
     """Convolution routine for this run: on the device for the JAX backend."""
     if getattr(args_instance, "backend", "fortran") == "jax":
@@ -115,7 +141,7 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
         # --- Rotational broadening ---
         if hasattr(params_instance, "vsini"):
             vsini = params_instance.vsini
-            rotspec = rotBroad(modspec[0],modspec[1],vsini)
+            rotspec = _rot_broad(args_instance)(modspec[0],modspec[1],vsini)
             modspec[1,:] = rotspec
     
 
