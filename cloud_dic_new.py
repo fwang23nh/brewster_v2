@@ -28,6 +28,27 @@ __status__ = "Development"
 # cloudmap = np.zeros((npatches, nclouds), dtype=bool)
 
 
+def _parse_cloud_type(name):
+    # Match the label before the Mie species, which can contain arbitrary text.
+    label, separator, species = name.partition("--")
+    match = re.fullmatch(
+        r"(grey|powerlaw|mie scattering) cloud (deck|slab)(?:_\d+)?",
+        label, re.IGNORECASE,
+    )
+    if match:
+        opacity, geometry = match.group(1).lower(), match.group(2).lower()
+        if opacity == "mie scattering" and species.strip():
+            return geometry, "mie"
+        if opacity in ("grey", "powerlaw") and not separator:
+            return geometry, opacity
+
+    raise ValueError(
+        f"Invalid cloud label {name!r}. Expected 'grey cloud <deck|slab>', "
+        "'powerlaw cloud <deck|slab>', or "
+        "'Mie scattering cloud <deck|slab>--<species>'."
+    )
+
+
 def cloud_unpack(re_params,params_instance):
 
     if (not hasattr(re_params, 'dictionary')) or ('cloud' not in re_params.dictionary) or (not re_params.dictionary['cloud']):
@@ -42,26 +63,13 @@ def cloud_unpack(re_params,params_instance):
     cloudname_set = [] #Used a set (cloudname_set) to automatically remove duplicates.
     for i in range(npatches):
         for key in re_params.dictionary['cloud'][f'patch {i+1}']:
-            if 'clear' not in key and key not in cloudname_set:
+            if not re.fullmatch(r'clear(?:_\d+)?', key, re.IGNORECASE) and key not in cloudname_set:
                 cloudname_set.append(key)
 
     nclouds = len(cloudname_set)
 
 
-    pattern_dis = re.compile(r'\b(deck|slab)\b', re.IGNORECASE)
-
-    cloud_distype=[]
-    for idx, name in enumerate(cloudname_set, start=1):
-        match = pattern_dis.search(name)
-        cloud_distype.append(match.group(1).lower() if match else 'unknown')
-
-
-    pattern_opa = re.compile(r'\b(powerlaw|grey|Mie)\b', re.IGNORECASE)
-    cloud_opatype=[]
-    for idx, name in enumerate(cloudname_set, start=1):
-        match = pattern_opa.search(name)
-        cloud_opatype.append(match.group(1).lower() if match else 'unknown')
-
+    cloud_types = [_parse_cloud_type(name) for name in cloudname_set]
 
     cloudparams = np.ones([5,nclouds],dtype='d')
     cloudparams[0,:] = 0.
@@ -74,20 +82,20 @@ def cloud_unpack(re_params,params_instance):
     # cloudmap = np.zeros((npatches, nclouds), dtype=int)
 
 
-    for idx, cloud in enumerate(cloudname_set):
+    for idx, (cloud, (geometry, opacity)) in enumerate(zip(cloudname_set, cloud_types)):
         for i in range(npatches):
             if cloud in list(re_params.dictionary['cloud'][f'patch {i+1}'].keys()):
                 cloud_rawparams_key = list(re_params.dictionary['cloud'][f'patch {i+1}'][cloud]['params'].keys())
                 cloud_rawparams=np.array([getattr(params_instance, key) for key in cloud_rawparams_key])
                 # cloudmap[i,idx]= 1
 
-        if ((cloud_distype[idx] == "deck") and (cloud_opatype[idx] == 'grey')):
+        if geometry == "deck" and opacity == "grey":
             cloudparams[1:4,idx] = cloud_rawparams[:]
             cloudparams[4,idx] = 0.0
-        elif ((cloud_distype[idx] == "slab") and (cloud_opatype[idx] == 'grey')):
+        elif geometry == "slab" and opacity == "grey":
             cloudparams[0:4,idx] = cloud_rawparams[:]
             cloudparams[4,idx] = 0.0
-        elif (cloud_distype[idx] == "deck") and (cloud_opatype[idx] == 'powerlaw' or cloud_opatype[idx]== 'mie'):
+        elif geometry == "deck":
             cloudparams[1:5,idx] = cloud_rawparams[:]
         else:
             cloudparams[:,idx] = cloud_rawparams[:]
@@ -162,34 +170,21 @@ def atlas(re_params,cloudparams,press):
     cloudname_set = [] #Used a set (cloudname_set) to automatically remove duplicates.
     for i in range(npatches):
         for key in re_params.dictionary['cloud'][f'patch {i+1}']:
-            if 'clear' not in key and key not in cloudname_set:
+            if not re.fullmatch(r'clear(?:_\d+)?', key, re.IGNORECASE) and key not in cloudname_set:
                 cloudname_set.append(key)
 
     nclouds = len(cloudname_set)
 
 
-    pattern_dis = re.compile(r'\b(deck|slab)\b', re.IGNORECASE)
-
-    cloud_distype=[]
-    for idx, name in enumerate(cloudname_set, start=1):
-        match = pattern_dis.search(name)
-        cloud_distype.append(match.group(1).lower() if match else 'unknown')
-
-
-    pattern_opa = re.compile(r'\b(powerlaw|grey|Mie)\b', re.IGNORECASE)
-    cloud_opatype=[]
-    for idx, name in enumerate(cloudname_set, start=1):
-        match = pattern_opa.search(name)
-        cloud_opatype.append(match.group(1).lower() if match else 'unknown')
-
+    cloud_types = [_parse_cloud_type(name) for name in cloudname_set]
 
 
     cloudrad = np.zeros((nlayers,nclouds),dtype='d')
     cloudsig = np.zeros_like(cloudrad)
     cloudprof = np.zeros_like(cloudrad)
 
-    for j in range(0,nclouds):
-        if (cloud_distype[j] == "slab"):
+    for j, (geometry, opacity) in enumerate(cloud_types):
+        if geometry == "slab":
             # 5 entries for cloudparams are:
             # 0) total tau for cloud at 1 micron
             # 1) log cloud base pressure
@@ -236,13 +231,13 @@ def atlas(re_params,cloudparams,press):
                     cloudprof[k,j] = const * (lev2**2 - lev1**2)
 
             # We're sampling particle radius in log space        
-            if (cloud_opatype[j]  == 'mie'):
+            if opacity == "mie":
                 cloudrad[:,j] = 10.**rad
             else:
                 cloudrad[:,j] = rad
             cloudsig[:,j] = sig        
 
-        if (cloud_distype[j]  == "deck"):
+        if geometry == "deck":
 
             # 5 entries for cloudparams are:
             # 0) empty
@@ -278,14 +273,11 @@ def atlas(re_params,cloudparams,press):
                                                 np.exp(term2))
 
             # We're sampling particle radius in log space        
-            if (cloud_opatype[j] == 'mie'): 
+            if opacity == "mie":
                 cloudrad[:,j] = 10.**rad
             else:
                 cloudrad[:,j] = rad
             cloudsig[:,j] = sig       
-
-        if (cloud_distype[j] not in ['slab','deck']):
-            print ("cloud layout not recognised. stopping") 
 
     
     return cloudprof,cloudrad,cloudsig

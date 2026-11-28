@@ -1373,6 +1373,12 @@ class Retrieval_params:
                 if isinstance(ctype, list):
                     ctype = ctype[0]
             
+                if cloud_name[i].lower() != 'clear' and cloud_type[i].lower() not in ('deck', 'slab'):
+                    raise ValueError(
+                        f"Invalid cloud geometry {cloud_type[i]!r} for {cloud_name[i]!r}. "
+                        "Use 'deck' or 'slab'."
+                    )
+
                 if cloud_name[i].lower()=='clear':
                     cloud_type_name.append('clear')
                 elif cloud_name[i].lower()=='powerlaw':
