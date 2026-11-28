@@ -980,24 +980,19 @@ class Priors:
             cloudname_set = []
             for i in range(npatches):
                 for key in self.re_params.dictionary['cloud'][f'patch {i+1}']:
-                    if 'clear' not in key and key not in cloudname_set:
+                    if not re.fullmatch(r'clear(?:_\d+)?', key, re.IGNORECASE) and key not in cloudname_set:
                         cloudname_set.append(key)
 
             nclouds = len(cloudname_set)
 
-            # classify clouds 
-            pattern_dis = re.compile(r'\b(deck|slab)\b', re.IGNORECASE)
-            pattern_opa = re.compile(r'\b(powerlaw|grey|Mie)\b', re.IGNORECASE)
-
+            # classify clouds with the same parser used by the forward model
             cloud_distype = []
             cloud_opatype = []
 
             for name in cloudname_set:
-                dis = pattern_dis.search(name)
-                opa = pattern_opa.search(name)
-
-                cloud_distype.append(dis.group(1).lower() if dis else 'unknown')
-                cloud_opatype.append(opa.group(1).lower() if opa else 'unknown')
+                dist, opa = cloud_dic_new._parse_cloud_type(name)
+                cloud_distype.append(dist)
+                cloud_opatype.append(opa)
 
 
             cloud_tau0_all = np.empty(nclouds)

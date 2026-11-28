@@ -930,59 +930,70 @@ class Retrieval_params:
         
         else:
 
-            if cloud_type_name=='grey cloud deck':
+            # Repeated grey/powerlaw/clear clouds carry a '_N' suffix from
+            # cloud_type_name_gen. Keep it on the parameter names so each
+            # cloud gets its own parameters. Mie names keep the suffix in
+            # the species part, which already makes their parameter names unique.
+            base_name = cloud_type_name
+            suffix = ''
+            if '--' not in cloud_type_name:
+                match = re.fullmatch(r'(.+?)(_\d+)', cloud_type_name)
+                if match:
+                    base_name, suffix = match.group(1), match.group(2)
+
+            if base_name=='grey cloud deck':
 
                 dictionary["patch"]={
                     # 'cloudnum': 99,
                     # 'cloud_name': cloud_type_name,
                     'cloudtype':2,
-                    'params':{'logp_gcd':
+                    'params':{'logp_gcd'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',1,0.1],
                                 'MC_prior_range':[-4,2.4],
                                 'Multinest_prior':None},
-                              'dp_gcd':
+                              'dp_gcd'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['customized',dp_customized_distribution],  #lambda x: np.abs(0.1 * np.random.randn(x))
                                 'MC_prior_range':[0,7],
                                 'Multinest_prior':['uniform',0,7]},
-                              'omega_gcd':
+                              'omega_gcd'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['uniform',0,1],
                                 'MC_prior_range':[0,1],
                                 'Multinest_prior':['uniform',0,1]}
                              }}
 
-            elif cloud_type_name=='grey cloud slab':
+            elif base_name=='grey cloud slab':
 
                 dictionary["patch"]={
                     # 'cloudnum': 99,
                     # 'cloud_name': cloud_type_name,
                     'cloudtype':1,
 
-                    'params':{'tau_gcs':
+                    'params':{'tau_gcs'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',10,1],
                                 'MC_prior_range':[0,100],
                                 'Multinest_prior':['uniform',0,100]},
-                              'logp_gcs':
+                              'logp_gcs'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',-0.2,0.1],
                                 'MC_prior_range':[-4,2.4],
                                 'Multinest_prior':None},
-                              'dp_gcs':
+                              'dp_gcs'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['customized',dp_customized_distribution],
                                 'MC_prior_range': None,  #correlated with logp_gcs [0, (phi[logp_gcs_index] - np.log10(press[0]))]
                                 'Multinest_prior':None},
-                              'omega_gcs':
+                              'omega_gcs'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['uniform',0,1],
                                 'MC_prior_range':[0,1],
                                 'Multinest_prior':['uniform',0,1]}
                              }}
 
-            elif cloud_type_name=='powerlaw cloud deck':
+            elif base_name=='powerlaw cloud deck':
 
                 dictionary["patch"]={
                     # 'cloudnum': 89,
@@ -990,22 +1001,22 @@ class Retrieval_params:
                     'cloud_type_name': cloud_type_name,
                     'cloudtype':2,
 
-                    'params':{'logp_pcd':
+                    'params':{'logp_pcd'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',-0.2,0.1],
                                 'MC_prior_range':[-4,2.4],
                                 'Multinest_prior':None},
-                              'dp_pcd':
+                              'dp_pcd'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['customized',dp_customized_distribution],
                                 'MC_prior_range':[0,7],
                                 'Multinest_prior':['uniform',0,7]},
-                              'omega_pcd':
+                              'omega_pcd'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['uniform',0,1],
                                 'MC_prior_range':[0,1],
                                 'Multinest_prior':['uniform',0,1]},
-                              'alpha_pcd':
+                              'alpha_pcd'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['normal',0,1],
                                 'MC_prior_range':[-10,10],
@@ -1073,34 +1084,34 @@ class Retrieval_params:
                                      'Multinest_prior':['uniform',0,1]}
                                         }}
 
-            elif cloud_type_name=='powerlaw cloud slab':
+            elif base_name=='powerlaw cloud slab':
 
                 dictionary["patch"]={
                     # 'cloudnum': 89,
                     # 'cloud_name': cloud_type_name,
                     'cloudtype':1,
 
-                    'params':{'tau_pcs':
+                    'params':{'tau_pcs'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',10,1],
                                 'MC_prior_range':[0,100],
                                 'Multinest_prior':['uniform',0,100]},
-                              'logp_pcs':
+                              'logp_pcs'+suffix:
                                {'initialization':None,
                                 'MC_init_dis':['normal',-0.2,0.5],
                                 'MC_prior_range':[-4,2.4],
                                 'Multinest_prior':None},
-                              'dp_pcs':
+                              'dp_pcs'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['customized', dp_customized_distribution],
                                 'MC_prior_range':None,  #correlated with logp_gcs [0, (phi[logp_gcs_index] - np.log10(press[0]))],
                                 'Multinest_prior':None},
-                              'omega_pcs':
+                              'omega_pcs'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['uniform',0,1],
                                 'MC_prior_range':[0,1],
                                 'Multinest_prior':['uniform',0,1]},
-                              'alpha_pcs':
+                              'alpha_pcs'+suffix:
                               {'initialization':None,
                                 'MC_init_dis':['normal',0,1],
                                 'MC_prior_range':[-10,10],
@@ -1179,8 +1190,11 @@ class Retrieval_params:
                                     'Multinest_prior':['uniform',0,1]}
                                      }}
 
-            elif cloud_type_name=='clear':
+            elif base_name=='clear':
                 dictionary["patch"]={'params':{}}
+
+            else:
+                raise ValueError(f"Unrecognised cloud type name {cloud_type_name!r}.")
 
             return dictionary
     
@@ -1373,23 +1387,23 @@ class Retrieval_params:
                 if isinstance(ctype, list):
                     ctype = ctype[0]
             
-                if cloud_name[i].lower() != 'clear' and cloud_type[i].lower() not in ('deck', 'slab'):
+                if name.lower() != 'clear' and ctype.lower() not in ('deck', 'slab'):
                     raise ValueError(
-                        f"Invalid cloud geometry {cloud_type[i]!r} for {cloud_name[i]!r}. "
+                        f"Invalid cloud geometry {ctype!r} for {name!r}. "
                         "Use 'deck' or 'slab'."
                     )
 
-                if cloud_name[i].lower()=='clear':
+                if name.lower()=='clear':
                     cloud_type_name.append('clear')
-                elif cloud_name[i].lower()=='powerlaw':
-                    
-                    cloud_type_name.append('powerlaw cloud '+cloud_type[i].lower())
-                    
-                elif cloud_name[i].lower()=='grey':
-                    cloud_type_name.append('grey cloud '+cloud_type[i].lower())
-                    
+                elif name.lower()=='powerlaw':
+
+                    cloud_type_name.append('powerlaw cloud '+ctype.lower())
+
+                elif name.lower()=='grey':
+                    cloud_type_name.append('grey cloud '+ctype.lower())
+
                 else:
-                    cloud_type_name.append('Mie scattering cloud '+cloud_type[i].lower()+'--'+cloud_name[i])
+                    cloud_type_name.append('Mie scattering cloud '+ctype.lower()+'--'+name)
 
         # ---- Deduplicate with suffixes (start from _1) ----
             counts = defaultdict(int)
