@@ -9,7 +9,7 @@
 # The chain is snapshotted at iterations 10, 1000, 1500, ... (see
 # retrieval_run). To restart from the last saved positions set
 # model.fresh = 1 in W0415_R30K_GPU.py.
-# Check the gpu partition's time limit (sinfo -p gpu) and adjust --time.
+# The gpu partition allows at most 4 days.
 #
 #SBATCH --job-name=W0415_R30K_GPU
 #SBATCH --ntasks=4
@@ -17,7 +17,7 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --gres=gpu:1
 #SBATCH --mem=64G
-#SBATCH --time=5-00:00:00
+#SBATCH --time=4-00:00:00
 #SBATCH --output=W0415_R30K_GPU_%j.log
 #SBATCH --partition=gpu
 
