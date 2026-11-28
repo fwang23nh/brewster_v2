@@ -871,8 +871,12 @@ class Retrieval_params:
 
         elif ptype==7 :
 
+            # 'inversion': False -> non-inversion prior, T1 < T2 < T3 < Tconnect
+            #                       and T(P) increasing with P (MCMC and MultiNest).
+            #              True  -> T1, T2, T3, Tint independent; inversions allowed.
             dictionary={
                 'ptype':ptype,
+                'inversion':False,
                 'params':{'Tint':
                            {'initialization':None,
                             'MC_init_dis':['normal',1200,200],
