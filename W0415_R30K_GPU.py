@@ -74,7 +74,7 @@ CLOUD_INIT = {
 }
 
 
-def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="/beegfs/car/bb/Clouds/",
+def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
           outdir="/beegfs/car/bb/", runname="W0415_G395H_R30K_GPU", backend="jax"):
     """Retrieval objects for this run: (re_params, model_config, io_config, obspec)."""
     obspec = np.asfortranarray(np.loadtxt(OBS_FILE, dtype='d', unpack=True))
