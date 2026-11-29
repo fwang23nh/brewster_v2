@@ -3327,16 +3327,36 @@ class ArgsGen:
         if self.re_params.dictionary['cloud']:
             self.cloudname_set,self.cloud_opaname,self.cloudmap,self.cloudsize=cloud_para_gen(self.re_params.dictionary)
 
-            cloud_demo,self.miewave,self.mierad= get_clouddata('H2O.mieff', self.model.cloudpath)
-            # Initialize clouddata as a nested list to hold arrays
-            self.cloudata = np.zeros((len(self.cloudname_set), 3, len(self.miewave), len(self.mierad)), order='F')
-
+            # Mie optical data of the clouds actually used. All files must
+            # share one wavelength and radius grid, which is taken from the
+            # first of them. (H2O.mieff is read for the grid only when there
+            # are no Mie clouds, as before.)
+            mie = {}
             for i in range(len(self.cloudname_set)):
                 val = self.cloudname_set[i]
                 if isinstance(val, str) and 'Mie' in val:
                     cloudspecies = re.sub(r'_\d+(?=\.mieff$)', '',self.cloudname_set[i].split('--', 1)[1])
-                    self.cloudata[i]= np.asfortranarray(
-                            get_clouddata(cloudspecies, self.model.cloudpath)[0])
+                    if cloudspecies not in mie:
+                        mie[cloudspecies] = get_clouddata(cloudspecies, self.model.cloudpath)
+                    mie[i] = mie[cloudspecies]
+            if mie:
+                first = next(iter(mie))
+                _, self.miewave, self.mierad = mie[first]
+                for name, (_, mw, mr) in mie.items():
+                    if isinstance(name, str) and (
+                            np.shape(mw) != np.shape(self.miewave) or np.shape(mr) != np.shape(self.mierad)
+                            or not np.allclose(mw, self.miewave) or not np.allclose(mr, self.mierad)):
+                        raise ValueError(
+                            f"Mie file {name} has a different wavelength/radius grid from {first}; "
+                            "all Mie clouds in a run must share one grid")
+            else:
+                _, self.miewave, self.mierad = get_clouddata('H2O.mieff', self.model.cloudpath)
+            # Initialize clouddata as a nested list to hold arrays
+            self.cloudata = np.zeros((len(self.cloudname_set), 3, len(self.miewave), len(self.mierad)), order='F')
+
+            for i in range(len(self.cloudname_set)):
+                if i in mie:
+                    self.cloudata[i] = np.asfortranarray(mie[i][0])
                             
         if not self.re_params.dictionary['cloud']:
             self.miewave = np.array([])
