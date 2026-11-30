@@ -11,7 +11,7 @@ Benchmark against the finished Brewster V1 R30K run of the same data.
                 H2-CH4 CIA are included)
   T-P profile   type 7, initialised around Tint = 700 K; inversions
                 allowed and a 10 K floor (TPmod), as in V1
-  clouds        Mie slab of KCl (KCl_WS15.mieff, Hansen sizes), around 1 bar
+  clouds        Mie slab of KCl (KCl_WS15.mieff, Hansen sizes), base near 2 bar
   instrument    fixed FWHM = 2.2 (no R file), one tolerance parameter
   shifts        vrad and vsini retrieved (no dlambda)
   other         distance 5.74 +- 0.1 pc, do_bff = 0
@@ -50,17 +50,17 @@ GAS_INIT = {
     'ph3':        ['normal', -8.0, 0.5],
 }
 
-# T-P profile type 7: Tint, alpha, lndelta, T1 < T2 < T3 < T(tau=0.1).
-# For Tint = 700 K the connection temperature is ~610 K, so T1-T3 start
-# well below it; delta ~ 1 and alpha ~ 1.5 put tau = 1 near 1 bar and the
-# radiative-convective boundary near 2 bar, inside the prior.
+# T-P profile type 7: Tint, alpha, lndelta, T1, T2, T3. Inversions are
+# allowed (model.allow_inversion = True, as in V1). T1-T3 start as in the V1
+# run (2M0415_P7KClSlab); delta ~ 1 and alpha ~ 1.5 put tau = 1 near 1 bar
+# and the radiative-convective boundary near 2 bar, inside the prior.
 PT_INIT = {
     'Tint':    ['normal', 700.0, 20.0],
     'alpha':   ['uniform', 1.4, 1.6],
     'lndelta': ['normal', 0.0, 0.2],
-    'T1':      ['normal', 300.0, 15.0],
-    'T2':      ['normal', 400.0, 15.0],
-    'T3':      ['normal', 500.0, 15.0],
+    'T1':      ['normal', 150.0, 25.0],     # as V1
+    'T2':      ['normal', 200.0, 50.0],     # as V1
+    'T3':      ['normal', 300.0, 20.0],     # as V1
 }
 
 REFINE_INIT = {
@@ -70,8 +70,17 @@ REFINE_INIT = {
 }
 
 CLOUD = 'KCl_WS15'
+
+
+# Slab: logp is the log10 pressure (bar) of the cloud BASE and dp the
+# thickness in dex (top = base - dp), in V2 (cloud_dic_new.atlas, Priors)
+# as in this V1 run. Starting values as in V1.
 CLOUD_INIT = {
-    f'logp_mcs_{CLOUD}': ['normal', 0.0, 0.2],     # log10 P (bar): ~1 bar
+    f'tau_mcs_{CLOUD}':      ['normal', 1.0, 0.1],
+    f'logp_mcs_{CLOUD}':     ['normal', 0.3, 0.1],
+    f'dp_mcs_{CLOUD}':       ['customized', utils.half_normal_distribution],   # |N(0,1)|
+    f'hansen_a_mcs_{CLOUD}': ['normal', 0.0, 0.1],
+    f'hansen_b_mcs_{CLOUD}': ['uniform', 0.0, 1.0],
 }
 
 

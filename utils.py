@@ -1555,6 +1555,11 @@ def dp_customized_distribution(x):
     return np.abs(0.1 * np.random.randn(x))
 
 
+def half_normal_distribution(x):
+    """|N(0, 1)| draws, e.g. to start a slab thickness (dex) as Brewster V1 did."""
+    return np.abs(np.random.randn(x))
+
+
 def hansen_b_customized_distribution(x):
     return np.abs(0.2+0.05 * np.random.randn(x))
 
