@@ -7,6 +7,8 @@
 # (time slicing); with MPS they can run at the same time. The GPU nodes run
 # CUDA 13.3, so this uses the legacy MPS control daemon
 # (nvidia-cuda-mps-control), started for this job only and stopped at the end.
+# MPS is optional: Brewster itself never uses or needs it. On a system
+# without it this job runs the no-MPS half only.
 #
 # Run from the repository root after ./build, with JAX installed with CUDA
 # support in the env below (pip install -U "jax[cuda12]").
@@ -51,7 +53,8 @@ eval `/usr/bin/modulecmd bash load openmpi-5.0.5`
 set -uo pipefail
 nvidia-smi --query-gpu=name,memory.total,driver_version,compute_mode --format=csv
 python -c "import jax; print(jax.__version__, jax.devices())"
-which nvidia-cuda-mps-control nvidia-cuda-mps-server || { echo "MPS binaries not found"; exit 1; }
+if command -v nvidia-cuda-mps-control >/dev/null 2>&1; then HAVE_MPS=1; else HAVE_MPS=0; fi
+echo "MPS available: ${HAVE_MPS}"
 J=${SLURM_JOB_ID}
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
@@ -80,6 +83,10 @@ echo "===== without MPS ====="
 run_set nomps
 
 # ---- 2. with MPS: a control daemon private to this job ----
+if [ "${HAVE_MPS}" != 1 ]; then
+    echo "MPS not installed on this node: skipping the MPS runs"
+    exit 0
+fi
 MPSDIR=${TMPDIR:-/tmp}/mps_${J}
 export CUDA_MPS_PIPE_DIRECTORY=${MPSDIR}/pipe CUDA_MPS_LOG_DIRECTORY=${MPSDIR}/log
 mkdir -p ${CUDA_MPS_PIPE_DIRECTORY} ${CUDA_MPS_LOG_DIRECTORY}
