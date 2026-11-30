@@ -17,8 +17,9 @@ Benchmark against the finished Brewster V1 R30K run of the same data.
   other         distance 5.74 +- 0.1 pc, do_bff = 0
   sampler       emcee, 16 walkers per parameter, 30000 iterations
 
-Run with W0415_R30K_GPU_slurm.sh (one A100, 4 MPI ranks:
-rank 0 coordinates emcee, ranks 1-3 compute likelihoods on the GPU).
+Run with W0415_R30K_GPU_slurm.sh (one A100, 9 MPI ranks: rank 0
+coordinates emcee, ranks 1-8 compute likelihoods on the GPU, through MPS
+where it is installed).
 With the JAX backend on a GPU the rotational broadening (vsini) also runs
 on the GPU (forward_model/backends/jax_rotbroad.py).
 """
