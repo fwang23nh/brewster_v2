@@ -9,7 +9,8 @@ Benchmark against the finished Brewster V1 R30K run of the same data.
                 (isotopologues by their gaslistR30K names; iso_12C1H4 is
                 passed to the forward model as CH4, so CH4 Rayleigh and
                 H2-CH4 CIA are included)
-  T-P profile   type 7, initialised around Tint = 700 K
+  T-P profile   type 7, initialised around Tint = 700 K; inversions
+                allowed and a 10 K floor (TPmod), as in V1
   clouds        Mie slab of KCl (KCl_WS15.mieff, Hansen sizes), around 1 bar
   instrument    fixed FWHM = 2.2 (no R file), one tolerance parameter
   shifts        vrad and vsini retrieved (no dlambda)
@@ -94,6 +95,7 @@ def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
     model.xlist = 'data/gaslistR30K.dat'
     model.xpath = xpath
     model.do_bff = 0
+    model.allow_inversion = True      # T-P type 7: inversions allowed, as in V1
     model.niter = 30000
     model.update_dictionary()
 

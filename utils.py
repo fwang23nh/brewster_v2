@@ -167,6 +167,11 @@ class ModelConfig:
         Forward-model backend: 'fortran' (default, the reference CPU code) or
         'jax' (JAX; runs on a GPU when JAX has one, two-stream RT only, needs
         JAX installed). See forward_model.backends.available_backends().
+    allow_inversion : bool, optional
+        T-P profile type 7 only. False (default): the prior requires
+        T1 < T2 < T3 < T(tau=0.1) and a profile that never decreases with
+        pressure (no thermal inversion). True: any profile with
+        1 K < T < 6000 K is allowed, as in Brewster V1.
 
     Methods
     -------
@@ -178,7 +183,7 @@ class ModelConfig:
         Update the model configuration dictionary with the current attributes.
     """
 
-    def __init__(self, samplemode, do_fudge, use_disort=0, malk=0, mch4=0, do_bff=1, fresh=0,cloudpath=None,xpath="../Linelists/", xlist=None, dist=None, pfile="data/LSR1835_eqpt.dat",do_scales=True,do_shift=True,do_conv=True,cia_path=str(_DATA_DIR / "CIA_DS_aug_2015.dat"),chem_eq_table_path=str(_DATA_DIR / "chem_eq_tables_P3K.pic"),backend="fortran"):
+    def __init__(self, samplemode, do_fudge, use_disort=0, malk=0, mch4=0, do_bff=1, fresh=0,cloudpath=None,xpath="../Linelists/", xlist=None, dist=None, pfile="data/LSR1835_eqpt.dat",do_scales=True,do_shift=True,do_conv=True,cia_path=str(_DATA_DIR / "CIA_DS_aug_2015.dat"),chem_eq_table_path=str(_DATA_DIR / "chem_eq_tables_P3K.pic"),backend="fortran",allow_inversion=False):
         self.samplemode = samplemode
         self.use_disort = use_disort
         self.do_fudge = do_fudge
@@ -200,6 +205,7 @@ class ModelConfig:
         self.dist_err = 0
         self.pfile = pfile
         self.backend = backend
+        self.allow_inversion = allow_inversion
         
         # Default MCMC parameters
         self.nwalkers = None
@@ -3295,6 +3301,8 @@ class ArgsGen:
         self.do_conv= self.model.do_conv
         # forward-model backend; older pickled ModelConfigs have no attribute
         self.backend = getattr(self.model, "backend", "fortran")
+        # T-P type 7 inversion switch; older pickled ModelConfigs have none
+        self.allow_inversion = bool(getattr(self.model, "allow_inversion", False))
         self.chemeq = self.re_params.chemeq
    
         if self.chemeq==0:

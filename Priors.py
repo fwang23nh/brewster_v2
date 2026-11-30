@@ -809,15 +809,16 @@ class Priors:
             prior_T_overall=False
             if prior_T_params==True:
                 T = TPmod.set_prof(self.args_instance.proftype, self.args_instance.coarsePress,self.args_instance.press, self.intemp)
-                # # To allow a temperature inversion, use the original check below
-                # # and comment out the non-inversion block that follows.
-                # prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.)
-
-                # Non-inversion prior.
-                Tconnect = (((3/4) * self.params_instance.Tint**4) * ((2/3) + 0.1))**(1/4)
-                prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.) \
-                    and (self.params_instance.T1 < self.params_instance.T2 < self.params_instance.T3 < Tconnect) \
-                    and np.all(np.diff(T) >= 0.0)
+                if getattr(self.args_instance, "allow_inversion", False):
+                    # Inversions allowed (ModelConfig.allow_inversion=True),
+                    # as in Brewster V1.
+                    prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.)
+                else:
+                    # Non-inversion prior (default).
+                    Tconnect = (((3/4) * self.params_instance.Tint**4) * ((2/3) + 0.1))**(1/4)
+                    prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.) \
+                        and (self.params_instance.T1 < self.params_instance.T2 < self.params_instance.T3 < Tconnect) \
+                        and np.all(np.diff(T) >= 0.0)
 
         elif self.args_instance.proftype==1:
             prior_T_params=(min(self.intemp) > 1.0) and (max(self.intemp) < 6000.)
