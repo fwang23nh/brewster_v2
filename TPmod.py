@@ -57,13 +57,13 @@ def set_prof(proftype, coarsePress,press,intemp):
     Returns
     -------
     temp : ndarray
-        Temperature profile on the fine `press` grid (K), floored at 100 K.
+        Temperature profile on the fine `press` grid (K), floored at 10 K.
         Profiles other than type 4 are also capped at 4000 K.
 
     Notes
     -----
     - Final temperatures are smoothed with a 5-layer Gaussian kernel.
-    - Temperatures are floored at 100 K and, except for type 4, capped at
+    - Temperatures are floored at 10 K (as in Brewster V1) and, except for type 4, capped at
       4000 K. Type 4's upper temperature bound is enforced by the retrieval prior.
     - Several optional diagnostics issue warnings when parameters fall outside
       typical physical ranges.
@@ -248,7 +248,7 @@ def set_prof(proftype, coarsePress,press,intemp):
 
     # weed out any negative temperatures
     # temp = np.where(temp1 > 10., temp1, 10.)
-    temp = np.where(temp1 > 100, temp1, 100)
+    temp = np.where(temp1 > 10, temp1, 10)
     if proftype != 4:
         temp = np.where(temp < 4000., temp, 4000.)
 

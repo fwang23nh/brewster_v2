@@ -127,6 +127,22 @@ def test_rt_choice():
         assert choose_rt() == "xla"          # auto: Pallas only on a GPU
 
 
+@pytest.mark.parametrize("rt", ["xla", "pallas"])
+def test_very_cold_layers_match_fortran(rt):
+    """Upper layers down to 10 K (TPmod's floor), below the line-list grid."""
+    inp = cases.build_case("mie_lognormal", R=3000., w1=2.85, w2=5.17)
+    T = inp["temp"].copy()
+    T[:20] = np.linspace(10., 70., 20)
+    T[20:30] = np.maximum(T[20:30] * 0.25, 75.)
+    inp["temp"] = T
+    ref = cases.run_fortran(inp)
+    data, state = cases.to_backend_inputs(inp)
+    mode = _pallas_mode() if rt == "pallas" else "xla"
+    flux = JaxBackend(data, chunk_size=4096, rt=mode).compute_spectrum(state).flux
+    assert np.isfinite(flux).all()
+    assert maxrel(flux, ref["flux"]) < TOL["flux"]
+
+
 def test_chunking_does_not_change_results():
     inp = cases.build_case("patchy")
     data, state = cases.to_backend_inputs(inp)
