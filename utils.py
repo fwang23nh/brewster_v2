@@ -15,7 +15,6 @@ from scipy.interpolate import InterpolatedUnivariateSpline
 import TPmod
 from collections import namedtuple
 from pathlib import Path
-from mpi4py import MPI
 import h5py
 import settings
 from collections import defaultdict
@@ -2668,12 +2667,8 @@ def get_k_opacities(gaslist,w1,w2,press,xpath='../K_tables',xlist='gaslist_ck.da
                                         bounds_error=False, fill_value=-50.0)
                         linelist[g, gg, :, i, j] = np.asfortranarray(pfit(np.log10(press))) #[gas, gg point, P, T, masked wave]
     
-    # convert gaslist into fortran array of ascii strings for fortran code 
-    gasnames = np.empty((len(gaslist), 10), dtype='c')
-    for i, g in enumerate(gaslist):
-        gasnames[i, 0:len(g)] = list(g)
-
-    gasnames = np.asfortranarray(gasnames,dtype='c')
+    # gas names for the Fortran code (blank padded; see fortran_gasnames)
+    gasnames = fortran_gasnames(gaslist)
     gpoints = np.asfortranarray(gpoints, dtype='float32')
     weights = np.asfortranarray(weights, dtype='float32')
     
@@ -2926,6 +2921,8 @@ def shared_memory_array(rank, comm, shape,datatype='d'):
         'f' -> float32
     """
 
+    from mpi4py import MPI
+
     if datatype == 'd':
         mpi_type = MPI.DOUBLE
         np_type  = np.float64
@@ -2935,9 +2932,12 @@ def shared_memory_array(rank, comm, shape,datatype='d'):
     else:
         raise ValueError("datatype must be 'd' (float64) or 'f' (float32)")
     
-    # Create a shared array of size given by product of each dimension
+    # Create a shared array of size given by product of each dimension.
+    # Size the window by the requested type (4 bytes for float32), not
+    # always 8: using MPI.DOUBLE here allocated twice the memory needed
+    # for float32 arrays such as the line list and CIA tables.
     size = np.prod(shape)
-    itemsize = MPI.DOUBLE.Get_size() 
+    itemsize = mpi_type.Get_size()
 
     if (rank == 0): 
         nbytes = size * itemsize   # Array memory allocated for first process
@@ -2953,7 +2953,7 @@ def shared_memory_array(rank, comm, shape,datatype='d'):
  
     # Create a numpy array whose data points to the shared memory
     buf, itemsize = win.Shared_query(0) 
-    assert itemsize == MPI.DOUBLE.Get_size() 
+    assert itemsize == mpi_type.Get_size() == np.dtype(np_type).itemsize
     array =  np.ndarray(buffer=buf, dtype=np_type, shape=shape,order='F')
 
     return array, win
@@ -3040,6 +3040,77 @@ def shared_memory_array(rank, comm, shape,datatype='d'):
 
 
 
+# Names treated as the main CH4 isotopologue (case-insensitive, optional
+# "iso_" prefix as in the gas lists, e.g. "iso_12C1H4").
+CH4_NAMES = ("ch4", "12ch4", "12c1h4")
+# Element symbols starting with C, removed before looking for C and H in a
+# name, so metal hydrides such as CrH and CaH are not taken for hydrocarbons.
+_NON_CARBON = ("cr", "ca", "cs", "cl", "cu")
+
+
+def _base_gasname(name):
+    low = str(name).strip().lower()
+    return low[4:] if low.startswith("iso_") else low
+
+
+def is_ch4_name(name):
+    """True for the main CH4 isotopologue: ch4, 12ch4, 12C1H4 (any case)."""
+    return _base_gasname(name) in CH4_NAMES
+
+
+def _looks_like_hydrocarbon(name):
+    low = _base_gasname(name)
+    for el in _NON_CARBON:
+        low = low.replace(el, "")
+    return "c" in low and "h" in low
+
+
+def fortran_gasnames(gaslist, warn=True):
+    """Gas names as a blank-padded array of 15-character strings for marv.
+
+    The forward model adds CH4 Rayleigh scattering and H2-CH4 CIA only for
+    the gas whose trim(name) is "ch4". Fortran's trim only removes blanks,
+    so the names must be padded with blanks. (The previous version built a
+    (ngas, 10) character array with np.empty: the bytes after each name
+    were uninitialised memory, and f2py does not pass a 2-D character array
+    as one name per row anyway, so CH4 was never recognised.)
+
+    The main CH4 isotopologue, named ch4, 12ch4 or 12C1H4 (case-insensitive,
+    optionally with an "iso_" prefix), is passed to the Fortran as "ch4".
+    Other names are passed unchanged; they are not used for anything else,
+    since opacities are matched to gases by position.
+
+    Warnings (issued when the run is set up):
+    * no CH4 found, but some names contain C and H (minor isotopologues such
+      as iso_12ch3D or 13ch4, or other hydrocarbons): CH4 Rayleigh and CIA
+      will not be included;
+    * more than one CH4 match: the Fortran uses the last one.
+    """
+    names = []
+    ch4 = []
+    for g in gaslist:
+        if is_ch4_name(g):
+            ch4.append(str(g))
+            names.append("ch4")
+        else:
+            names.append(str(g))
+    if warn:
+        import warnings
+        if not ch4:
+            similar = [str(g) for g in gaslist if _looks_like_hydrocarbon(g)]
+            if similar:
+                warnings.warn(
+                    "CH4 not identified in gas list (expected ch4, 12ch4 or "
+                    "12C1H4), so CH4 Rayleigh scattering and H2-CH4 CIA "
+                    "opacities won't be included. Gases containing C and H: "
+                    + ", ".join(similar) + ".")
+        elif len(ch4) > 1:
+            warnings.warn(f"Several gases match CH4 ({', '.join(ch4)}); the "
+                          f"forward model uses the last one ({ch4[-1]}) for "
+                          "CH4 Rayleigh scattering and H2-CH4 CIA.")
+    return np.array([n.ljust(15) for n in names], dtype='S15')
+
+
 def get_gasdetails(gaslist,w1,w2,xpath='../Linelists',xlist='gaslistR10K.dat'):
 
     ngas = len(gaslist)
@@ -3074,12 +3145,8 @@ def get_gasdetails(gaslist,w1,w2,xpath='../Linelists',xlist='gaslistR10K.dat'):
     lists = [xpath + i[3] for i in list1[0:ngas]]
     gasmass = np.asfortranarray(np.array([i[2] for i in list1[0:ngas]],dtype='float32'))
     
-    # convert gaslist into fortran array of ascii strings for fortran code 
-    gasnames = np.empty((len(gaslist), 10), dtype='c')
-    for i in range(0,len(gaslist)):
-        gasnames[i,0:len(gaslist[i])] = gaslist[i]
-
-    gasnames = np.asfortranarray(gasnames,dtype='c')
+    # gas names for the Fortran code (blank padded; see fortran_gasnames)
+    gasnames = fortran_gasnames(gaslist)
 
 
     if gasdata[0][3].endswith(".pic"):
@@ -3139,8 +3206,8 @@ class ArgsGen:
         Chemical equilibrium flag.
     dist : float
         Distance to the object.
-    gasnames: c
-        List of gasnames in fortran compatible character arrays
+    gasnames: np.ndarray of 'S15'
+        Gas names, blank padded for the Fortran (see fortran_gasnames)
     gasmass: float
         List of molecular masses for gases
     do_clouds : bool
@@ -3261,16 +3328,36 @@ class ArgsGen:
         if self.re_params.dictionary['cloud']:
             self.cloudname_set,self.cloud_opaname,self.cloudmap,self.cloudsize=cloud_para_gen(self.re_params.dictionary)
 
-            cloud_demo,self.miewave,self.mierad= get_clouddata('H2O.mieff', self.model.cloudpath)
-            # Initialize clouddata as a nested list to hold arrays
-            self.cloudata = np.zeros((len(self.cloudname_set), 3, len(self.miewave), len(self.mierad)), order='F')
-
+            # Mie optical data of the clouds actually used. All files must
+            # share one wavelength and radius grid, which is taken from the
+            # first of them. (H2O.mieff is read for the grid only when there
+            # are no Mie clouds, as before.)
+            mie = {}
             for i in range(len(self.cloudname_set)):
                 val = self.cloudname_set[i]
                 if isinstance(val, str) and 'Mie' in val:
                     cloudspecies = re.sub(r'_\d+(?=\.mieff$)', '',self.cloudname_set[i].split('--', 1)[1])
-                    self.cloudata[i]= np.asfortranarray(
-                            get_clouddata(cloudspecies, self.model.cloudpath)[0])
+                    if cloudspecies not in mie:
+                        mie[cloudspecies] = get_clouddata(cloudspecies, self.model.cloudpath)
+                    mie[i] = mie[cloudspecies]
+            if mie:
+                first = next(iter(mie))
+                _, self.miewave, self.mierad = mie[first]
+                for name, (_, mw, mr) in mie.items():
+                    if isinstance(name, str) and (
+                            np.shape(mw) != np.shape(self.miewave) or np.shape(mr) != np.shape(self.mierad)
+                            or not np.allclose(mw, self.miewave) or not np.allclose(mr, self.mierad)):
+                        raise ValueError(
+                            f"Mie file {name} has a different wavelength/radius grid from {first}; "
+                            "all Mie clouds in a run must share one grid")
+            else:
+                _, self.miewave, self.mierad = get_clouddata('H2O.mieff', self.model.cloudpath)
+            # Initialize clouddata as a nested list to hold arrays
+            self.cloudata = np.zeros((len(self.cloudname_set), 3, len(self.miewave), len(self.mierad)), order='F')
+
+            for i in range(len(self.cloudname_set)):
+                if i in mie:
+                    self.cloudata[i] = np.asfortranarray(mie[i][0])
                             
         if not self.re_params.dictionary['cloud']:
             self.miewave = np.array([])
