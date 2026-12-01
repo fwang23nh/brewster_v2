@@ -13,10 +13,14 @@
 #
 #   sbatch benchmarks/gpu_mps_scaling2_slurm.sh
 #
+# Two CPUs per task = one physical core per rank on nodes with 2 hardware
+# threads per core (Open MPI binds each rank to a core; with 1 CPU per task
+# 16 tasks got only 8 cores on gpu6, job 2741323).
+#
 #SBATCH --job-name=brew_mps_scale2
 #SBATCH --ntasks=16
 #SBATCH --nodes=1
-#SBATCH --cpus-per-task=1
+#SBATCH --cpus-per-task=2
 #SBATCH --gres=gpu:1
 #SBATCH --mem=120G
 #SBATCH --time=02:00:00
@@ -51,7 +55,7 @@ eval `/usr/bin/modulecmd bash load openmpi-5.0.5`
 set -uo pipefail
 nvidia-smi --query-gpu=name,memory.total,driver_version,compute_mode --format=csv
 python -c "import jax; print(jax.__version__, jax.devices())"
-echo "CPU cores allocated: ${SLURM_CPUS_ON_NODE:-?}"
+echo "CPUs allocated: ${SLURM_CPUS_ON_NODE:-?}  ($(lscpu | grep -i "thread(s) per core" | tr -s " "))"
 J=${SLURM_JOB_ID}
 
 source scripts/gpu_mps.sh
