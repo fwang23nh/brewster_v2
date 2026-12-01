@@ -12,6 +12,13 @@
 #   auto (default)  use MPS if nvidia-cuda-mps-control is installed, else run without
 #   on              require MPS (stop with an error if it can't be started)
 #   off             don't use MPS
+# Several ranks on one GPU: call share_gpu_memory N (N = ranks that use the
+# GPU) to give each a fixed pool of BREWSTER_GPU_MEM_TOTAL (default 0.85) / N
+# of the GPU memory, reserved at start-up. When JAX instead grows its memory
+# on demand, each process grabs large blocks, and 12+ ranks ran out of memory
+# on an 80 GB A100 although their data needed far less (job 2741012).
+# share_gpu_memory also adds the -x flags for these variables to
+# MPS_MPIRUN_ARGS, so call it before mpirun.
 # The daemon is private to the job (its own pipe/log directories) and is
 # stopped when the job script exits. Uses the legacy control daemon, which
 # works with CUDA 13.3 on the UH GPU nodes. Note: under MPS a fatal GPU error
@@ -62,4 +69,13 @@ start_gpu_mps () {
         echo "MPS: failed to start, running without"
     fi
     return 0
+}
+
+share_gpu_memory () {
+    local n="${1:?share_gpu_memory needs the number of ranks using the GPU}"
+    local total="${BREWSTER_GPU_MEM_TOTAL:-0.85}"
+    export XLA_PYTHON_CLIENT_PREALLOCATE=true
+    export XLA_PYTHON_CLIENT_MEM_FRACTION=$(awk -v t="${total}" -v n="${n}" 'BEGIN { printf "%.4f", t / n }')
+    MPS_MPIRUN_ARGS+=(-x XLA_PYTHON_CLIENT_PREALLOCATE -x XLA_PYTHON_CLIENT_MEM_FRACTION)
+    echo "GPU memory: ${n} ranks, ${XLA_PYTHON_CLIENT_MEM_FRACTION} of the GPU each (reserved at start-up)"
 }
