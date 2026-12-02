@@ -24,6 +24,8 @@ With the JAX backend on a GPU the rotational broadening (vsini) also runs
 on the GPU (forward_model/backends/jax_rotbroad.py).
 """
 
+import os
+
 import numpy as np
 
 import utils
@@ -86,7 +88,7 @@ CLOUD_INIT = {
 
 
 def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
-          outdir="/beegfs/car/bb/", runname="W0415_G395H_R30K_GPU", backend="jax"):
+          outdir="/beegfs/car/bb/", runname=None, backend="jax"):
     """Retrieval objects for this run: (re_params, model_config, io_config, obspec)."""
     obspec = np.asfortranarray(np.loadtxt(OBS_FILE, dtype='d', unpack=True))
 
@@ -111,7 +113,8 @@ def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
 
     io = utils.IOConfig()
     io.outdir = outdir
-    io.runname = runname
+    # $W0415_RUNNAME lets a job script name its outputs without editing this file
+    io.runname = runname or os.environ.get("W0415_RUNNAME", "W0415_G395H_R30K_GPU")
     io.update_dictionary()
 
     d = re_params.dictionary
