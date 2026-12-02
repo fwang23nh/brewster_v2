@@ -12,10 +12,12 @@ rot_int_cmj, and the shifted interpolations run on the device in a few
 batches. Same result to rounding (~1e-15 relative); only the order of the
 final sum differs.
 
-Brewster's model grids are uniform in log wavelength (constant R), so a
-Doppler shift moves every point by the same fractional number of cells. The
-interpolation therefore starts from that offset and corrects it by up to 2
-cells against the actual grid instead of a binary search, which made the
+On grids that are uniform in log wavelength (constant R, as Brewster's
+line lists are) a Doppler shift moves every point by the same fractional
+number of cells. For such grids (checked on every call: d ln(lambda)
+constant to 0.1%; linearly spaced grids are not) the interpolation starts
+from that offset and corrects it by up to 2 cells against the actual grid
+instead of a binary search, which made the
 broadening the largest GPU cost per likelihood (W0415 R30K run). Each call
 checks that every point was bracketed correctly and otherwise falls back to
 jnp.interp, so any grid gives the right answer
@@ -127,6 +129,22 @@ def _broaden(w, s, vsini, r, sinth, area, tarea):
     return ns / tarea
 
 
+LOG_UNIFORM_TOL = 1e-3
+
+
+def is_log_uniform(w, tol=LOG_UNIFORM_TOL):
+    """True if the grid is uniform in log wavelength (constant R) to within a
+    relative ``tol`` in d(ln w) -- the grids the constant-offset
+    interpolation is meant for. Linearly spaced grids (constant d lambda or
+    d wavenumber) are not, and use the general interpolation."""
+    w = np.asarray(w, dtype=np.float64)
+    if w.ndim != 1 or w.size < 3 or not np.all(w > 0):
+        return False
+    d = np.diff(np.log(w))
+    m = d.mean()
+    return bool(m > 0 and np.max(np.abs(d / m - 1.0)) <= tol)
+
+
 def rot_int_cmj(w, s, vsini, eps=0.6, nr=10, ntheta=100, dif=0.0):
     """Drop-in for rotBroadInt.rot_int_cmj (default eps/nr/ntheta, dif=0)."""
     if dif != 0 or eps != 0.6 or nr != 10 or ntheta != 100:
@@ -136,7 +154,9 @@ def rot_int_cmj(w, s, vsini, eps=0.6, nr=10, ntheta=100, dif=0.0):
     wj = jnp.asarray(w, dtype=jnp.float64)
     sj = jnp.asarray(s, dtype=jnp.float64)
     args = (wj, sj, jnp.float64(vsini), r, sinth, area, tarea)
-    if np.size(w) > 2 and w[0] > 0 and os.environ.get("BREWSTER_JAX_ROTBROAD_FAST", "1") != "0":
+    # constant-offset interpolation only on log-uniform (constant-R) grids;
+    # it still checks every point and falls back if one isn't bracketed
+    if os.environ.get("BREWSTER_JAX_ROTBROAD_FAST", "1") != "0" and is_log_uniform(w):
         out, ok = _broaden_fast(*args)
         if bool(ok):
             return np.asarray(out)
