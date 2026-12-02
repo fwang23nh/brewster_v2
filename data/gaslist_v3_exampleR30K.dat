@@ -1,0 +1,11 @@
+1   H2O         18.01528  h2o_UCL2017_xsecs_R30K.pic
+2   CH4         16.04276  12C1H4_xsecs_R30K.pic
+3   H2S         34.08     h2s_xsecs_R30K.pic
+4   CO          28.01040  12co_xsecs_R30K.pic
+5   CO2         44.00000  co2_xsecs_R30K.pic
+6   NH3         17.03056  nh3_xsecs_R30K.pic
+7   PH3         33.99758  ph3_xsecs_R30K.pic
+8   iso_13CO    29.003    13co_xsecs_R30K.pic
+9   iso_12CH3D  17.049    12C1H3D_xsecs_R30K.pic
+
+
