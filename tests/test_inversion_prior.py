@@ -8,13 +8,14 @@ from Priors import Priors
 from tests.test_cloud_grid import _make_args
 
 
-def _theta(args, rp, T1, T2, T3):
+def _theta(args, rp, T1, T2, T3, extra=None):
     names, _ = utils.get_all_parametres(rp.dictionary)
     r2d2 = (71492e3)**2 / (args.dist * 3.086e16)**2 * 0.8
     vals = dict(h2o=-3.3, logg=5.0, r2d2=r2d2, dlambda=0.0, tolerance_parameter_1=-33.5,
                 Tint=700.0, alpha=1.5, lndelta=0.0, T1=T1, T2=T2, T3=T3,
                 tau_mcs_KCl_WS15=5.0, logp_mcs_KCl_WS15=0.0, dp_mcs_KCl_WS15=0.5,
                 hansen_a_mcs_KCl_WS15=-1.0, hansen_b_mcs_KCl_WS15=0.3)
+    vals.update(extra or {})
     return [vals[n] for n in names]
 
 

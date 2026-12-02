@@ -7,6 +7,7 @@ import gas_nonuniform
 from collections import namedtuple
 import utils
 import settings
+import metallicity as mh_prior_module
 import numpy as np
 import math
 import cloud_dic_new
@@ -652,6 +653,9 @@ class Priors:
                 self.priors =prprob + logp
             else:
                 self.priors =logp
+            # optional metallicity prior (Retrieval_params(MHprior=True))
+            if getattr(self.re_params, 'MHprior', False):
+                self.priors = self.priors + mh_prior_module.log_prior(self.re_params, self.params_instance)
 
         else:
             self.priors = -np.inf

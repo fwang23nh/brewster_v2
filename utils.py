@@ -559,6 +559,28 @@ class Retrieval_params:
     num_finePress : int, optional
         Number of layers to build the fine pressure grid with, on which
         temperature is returned.
+    MHprior : bool, optional
+        Add a prior on the metallicity [M/H] (default False): a skew-normal
+        matching the APOGEE solar neighbourhood, as in Brewster V1. With free
+        chemistry [M/H] is computed from the retrieved gases, so gas names
+        must then be case-correct chemical formulae (H2O, CH4, CO, FeH, K);
+        names starting with iso_ (minor isotopologues) are left out, and any
+        other name is an error. The gases and elements used are printed when
+        the retrieval is set up. See metallicity.py.
+    MHprior_elements : list or dict, optional
+        Elements for [M/H] (default C, O, S with Lodders+2010 values as in
+        V1). A list uses built-in solar values; a dict gives your own,
+        e.g. {'C': 8.43, 'O': 8.69, 'S': 7.12} (log eps, H = 12).
+    MHprior_gases : dict, optional
+        Formula for gas names that aren't case-correct formulae, for older
+        gas lists, e.g. {'h2o': 'H2O', 'iso_12C1H4': 'CH4'}; None leaves a
+        gas out.
+    MHprior_distribution : tuple, optional
+        (mean, standard deviation, skewness) of the prior (default
+        (0.01, 0.2, -0.53), APOGEE solar neighbourhood).
+    MHprior_O_rainout : float or None, optional
+        Oxygen sequestered in condensates per carbon atom, added back to O
+        before [M/H] is computed (default 0.371 as in V1; None for none).
     
     Methods
     -------
@@ -599,7 +621,12 @@ class Retrieval_params:
                  fwhm=None,
                  num_coarsePress = None,
                  num_finePress = None,
-                 gas_parameter_sharing=None):
+                 gas_parameter_sharing=None,
+                 MHprior=False,
+                 MHprior_elements=None,
+                 MHprior_gases=None,
+                 MHprior_distribution=None,
+                 MHprior_O_rainout=0.371):
 
         
         self.samplemode = samplemode
@@ -675,6 +702,29 @@ class Retrieval_params:
                 parameter: dict(sources)
                 for parameter, sources in gas_parameter_sharing.items()
             }
+
+        # optional metallicity prior (see metallicity.py)
+        self.MHprior = bool(MHprior)
+        self.MHprior_elements = MHprior_elements
+        self.MHprior_gases = MHprior_gases
+        self.MHprior_distribution = MHprior_distribution
+        self.MHprior_O_rainout = MHprior_O_rainout
+        self.mh_prior = None
+        if self.MHprior:
+            import metallicity
+            if chemeq == 0:
+                # gas keys in the order modelspec uses for the VMRs
+                self.mh_prior = metallicity.MetallicityPrior(
+                    list(self.dictionary['gas'].keys()), elements=MHprior_elements,
+                    gases=MHprior_gases, distribution=MHprior_distribution,
+                    O_rainout=MHprior_O_rainout)
+                print(self.mh_prior.summary())
+            else:
+                # chemical equilibrium: the prior applies to the retrieved mh
+                self.mh_prior = metallicity.SkewNormalPrior(MHprior_distribution)
+                print("Metallicity prior on the retrieved [M/H] (chemical equilibrium): "
+                      "skew-normal mean %.3g, sigma %.3g, skewness %.3g"
+                      % self.mh_prior.distribution)
 
         
         

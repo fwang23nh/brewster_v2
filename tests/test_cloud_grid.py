@@ -7,7 +7,7 @@ import utils
 from tests.forward_model import cases
 
 
-def _make_args(monkeypatch, cloud_names, grids=None):
+def _make_args(monkeypatch, cloud_names, grids=None, gaslist=('h2o',), **rp_kwargs):
     requested = []
     data, miewave, mierad = cases.synthetic_mie(len(cloud_names), nrad=20)
 
@@ -30,10 +30,11 @@ def _make_args(monkeypatch, cloud_names, grids=None):
     inst = utils.Instrument(wavelength_range=[2.9, 5.1], obspec=obspec, fwhm=2.2)
     n = len(cloud_names)
     rp = utils.Retrieval_params(
-        samplemode='mcmc', chemeq=0, gaslist=['h2o'], gastype_list=['U'], do_fudge=1,
+        samplemode='mcmc', chemeq=0, gaslist=list(gaslist), gastype_list=['U'] * len(gaslist), do_fudge=1,
         ptype=7, do_clouds=1, npatches=1, cloud_name=cloud_names,
         cloud_type=['slab', 'deck'][:n], cloudpatch_index=[[1]] * n,
-        particle_dis=['hansen'] * n, instrument=inst, vrad=False, vsini=False, fwhm=2.2)
+        particle_dis=['hansen'] * n, instrument=inst, vrad=False, vsini=False, fwhm=2.2,
+        **rp_kwargs)
     model = utils.ModelConfig('mcmc', 1, cloudpath="synthetic/")
     model.dist, model.xlist, model.xpath, model.do_bff = 5.0, "x", "x/", 0
     model.update_dictionary()

@@ -20,6 +20,7 @@ from scipy import interpolate
 from scipy.interpolate import interp1d
 from scipy.interpolate import InterpolatedUnivariateSpline
 import interp_tools
+import metallicity as mh_prior_module
 from astropy.convolution import convolve, convolve_fft
 from astropy.convolution import Gaussian1DKernel
 from specops import prism_non_uniform
@@ -214,6 +215,11 @@ def lnlike(theta,re_params):
                 prprob = (-0.5/gam)*np.sum(diff[1:-1]**2) - 0.5*pp*np.log(gam) + np.log(invgamma)
 
                 lnLik+=prprob
+
+        # optional metallicity prior: MultiNest's prior transform can't take a
+        # density on a derived quantity, so it is added to the likelihood
+        if getattr(re_params, 'MHprior', False):
+            lnLik += mh_prior_module.log_prior(re_params, params_instance)
         
     return lnLik
 
