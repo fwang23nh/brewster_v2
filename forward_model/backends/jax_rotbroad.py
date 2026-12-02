@@ -12,6 +12,15 @@ rot_int_cmj, and the shifted interpolations run on the device in a few
 batches. Same result to rounding (~1e-15 relative); only the order of the
 final sum differs.
 
+Brewster's model grids are uniform in log wavelength (constant R), so a
+Doppler shift moves every point by the same fractional number of cells. The
+interpolation therefore starts from that offset and corrects it by up to 2
+cells against the actual grid instead of a binary search, which made the
+broadening the largest GPU cost per likelihood (W0415 R30K run). Each call
+checks that every point was bracketed correctly and otherwise falls back to
+jnp.interp, so any grid gives the right answer
+($BREWSTER_JAX_ROTBROAD_FAST=0 always uses jnp.interp).
+
 Only the default arguments of rot_int_cmj are covered (eps=0.6, nr=10,
 ntheta=100, no differential rotation), which is how specops.proc_spec
 calls it.
@@ -19,6 +28,7 @@ calls it.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache, partial
 
 import numpy as np
@@ -58,6 +68,49 @@ def disk_geometry(eps=0.6, nr=10, ntheta=100):
     return r_a, s_a, a_a, tarea
 
 
+def _interp_shifted(w, s, x, f):
+    """np.interp(x[g], w, s) for each row g, where x[g] = w + w*f[g] is a
+    small Doppler shift of an (almost) log-uniform grid w.
+
+    On such a grid the shift is the same fractional number of cells
+    everywhere, so the bracketing cell is found from that offset and then
+    corrected by up to 2 cells against the actual grid (no binary search).
+    Then np.interp's own formula, slope*(x - w[j]) + s[j], and its edge
+    values. Returns the values and whether every point was bracketed
+    correctly (if not, the caller uses jnp.interp)."""
+    n = w.shape[0]
+    dlnw = (jnp.log(w[-1]) - jnp.log(w[0])) / (n - 1)
+    d0 = jnp.floor(jnp.log1p(f) / dlnw).astype(jnp.int32)          # (G,)
+    j = jnp.clip(jnp.arange(n, dtype=jnp.int32)[None, :] + d0[:, None], 0, n - 2)
+    for _ in range(2):
+        j = jnp.where((x < w[j]) & (j > 0), j - 1, j)
+        j = jnp.where((x >= w[j + 1]) & (j < n - 2), j + 1, j)
+    wj, wj1, sj, sj1 = w[j], w[j + 1], s[j], s[j + 1]
+    slope = (sj1 - sj) / (wj1 - wj)
+    val = slope * (x - wj) + sj
+    val = jnp.where(x < w[0], s[0], jnp.where(x >= w[-1], s[-1], val))
+    inside = (x >= w[0]) & (x < w[-1])
+    ok = jnp.all(~inside | ((wj <= x) & (x < wj1)))
+    return val, ok
+
+
+@jax.jit
+def _broaden_fast(w, s, vsini, r, sinth, area, tarea):
+    G = _GROUP
+    groups = (r.reshape(-1, G), sinth.reshape(-1, G), area.reshape(-1, G))
+
+    def body(carry, grp):
+        acc, ok = carry
+        rg, sg, ag = grp
+        vl = rg * vsini * sg                                  # (G,) as in rot_int_cmj
+        x = w[None, :] + w[None, :] * vl[:, None] / C_KMS     # (G, n)
+        shifted, ok_g = _interp_shifted(w, s, x, vl / C_KMS)
+        return (acc + jnp.sum(ag[:, None] * shifted, axis=0), ok & ok_g), None
+
+    (ns, ok), _ = lax.scan(body, (jnp.zeros_like(s), jnp.bool_(True)), groups)
+    return ns / tarea, ok
+
+
 @jax.jit
 def _broaden(w, s, vsini, r, sinth, area, tarea):
     G = _GROUP
@@ -80,6 +133,11 @@ def rot_int_cmj(w, s, vsini, eps=0.6, nr=10, ntheta=100, dif=0.0):
         import rotBroadInt
         return rotBroadInt.rot_int_cmj(w, s, vsini, eps, nr, ntheta, dif)
     r, sinth, area, tarea = disk_geometry(eps, nr, ntheta)
-    out = _broaden(jnp.asarray(w, dtype=jnp.float64), jnp.asarray(s, dtype=jnp.float64),
-                   jnp.float64(vsini), r, sinth, area, tarea)
-    return np.asarray(out)
+    wj = jnp.asarray(w, dtype=jnp.float64)
+    sj = jnp.asarray(s, dtype=jnp.float64)
+    args = (wj, sj, jnp.float64(vsini), r, sinth, area, tarea)
+    if np.size(w) > 2 and w[0] > 0 and os.environ.get("BREWSTER_JAX_ROTBROAD_FAST", "1") != "0":
+        out, ok = _broaden_fast(*args)
+        if bool(ok):
+            return np.asarray(out)
+    return np.asarray(_broaden(*args))
