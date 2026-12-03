@@ -17,6 +17,13 @@ Benchmark against the finished Brewster V1 R30K run of the same data.
   other         distance 5.74 +- 0.1 pc, do_bff = 0
   sampler       emcee, 16 walkers per parameter, 30000 iterations
 
+Configurations ($W0415_CONFIG, or setup(config=...)):
+  fwhm      as above (default)
+  rfile     R-file from Shajib et al. 2025 (W0415_G395H_R_file.txt, made by
+            scripts/make_nirspec_R_file.py): two tolerance parameters
+            (NRS1, NRS2), post-pixelized LSF, retrieved resolution_scale
+  rfile_mh  rfile + the metallicity prior (MHprior, C/O/S as in V1)
+
 Run with W0415_R30K_GPU_slurm.sh (one A100, 9 MPI ranks: rank 0
 coordinates emcee, ranks 1-8 compute likelihoods on the GPU, through MPS
 where it is installed).
@@ -34,6 +41,8 @@ import settings
 
 # ---------------------------------------------------------------- data
 OBS_FILE = "W0415_G395H_spectrum.dat"
+R_FILE = "W0415_G395H_R_file.txt"       # scripts/make_nirspec_R_file.py
+CONFIGS = ("fwhm", "rfile", "rfile_mh")
 WAVELENGTH_RANGE = [2.85, 5.17]       # model range: data are 2.880-5.140 um
 
 GASLIST = ['h2o', 'iso_12C1H4', 'iso_12ch3D', 'iso_12co', 'iso_13co',
@@ -74,6 +83,11 @@ REFINE_INIT = {
 
 CLOUD = 'KCl_WS15'
 
+# Metallicity prior (rfile_mh): formulae for the gaslistR30K names; the
+# iso_ names not listed (CH3D, 13CO) are left out.
+MH_GASES = {'h2o': 'H2O', 'iso_12C1H4': 'CH4', 'iso_12co': 'CO', 'co2': 'CO2',
+            'nh3': 'NH3', 'h2s': 'H2S', 'ph3': 'PH3'}
+
 
 # Slab: logp is the log10 pressure (bar) of the cloud BASE and dp the
 # thickness in dex (top = base - dp), in V2 (cloud_dic_new.atlas, Priors)
@@ -88,18 +102,36 @@ CLOUD_INIT = {
 
 
 def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
-          outdir="/beegfs/car/bb/", runname=None, backend="jax"):
+          outdir="/beegfs/car/bb/", runname=None, backend="jax", config=None):
     """Retrieval objects for this run: (re_params, model_config, io_config, obspec)."""
+    config = config or os.environ.get("W0415_CONFIG", "fwhm")
+    if config not in CONFIGS:
+        raise ValueError(f"W0415_CONFIG must be one of {CONFIGS}, not {config!r}")
     obspec = np.asfortranarray(np.loadtxt(OBS_FILE, dtype='d', unpack=True))
 
-    instrument = utils.Instrument(wavelength_range=WAVELENGTH_RANGE, R_file=None,
-                                  obspec=obspec, fwhm=2.2)
+    if config == "fwhm":
+        fwhm, rfile_kw = 2.2, {}
+        instrument = utils.Instrument(wavelength_range=WAVELENGTH_RANGE, R_file=None,
+                                      obspec=obspec, fwhm=fwhm)
+    else:
+        if not os.path.exists(R_FILE):
+            raise FileNotFoundError(
+                f"{R_FILE} not found: python scripts/make_nirspec_R_file.py "
+                f"{OBS_FILE} {R_FILE}")
+        fwhm = None
+        # Shajib et al. R is for the LSF before pixelization; the data are
+        # undersampled (FWHM ~1.6-1.9 pixels), so average over the pixels.
+        instrument = utils.Instrument(wavelength_range=WAVELENGTH_RANGE, R_file=R_FILE,
+                                      obspec=obspec, pixelized_lsf=True)
+        rfile_kw = dict(retrieve_resolution=True)
+        if config == "rfile_mh":
+            rfile_kw.update(MHprior=True, MHprior_gases=MH_GASES)
     re_params = utils.Retrieval_params(
         samplemode='mcmc', chemeq=0, gaslist=GASLIST, gastype_list=['U'] * len(GASLIST),
         do_fudge=1, ptype=7, do_clouds=1, npatches=1,
         cloud_name=[f'{CLOUD}.mieff'], cloud_type=['slab'], cloudpatch_index=[[1]],
         particle_dis=['hansen'], instrument=instrument,
-        vrad=True, vsini=True, fwhm=2.2)
+        vrad=True, vsini=True, fwhm=fwhm, **rfile_kw)
 
     model = utils.ModelConfig('mcmc', 1, cloudpath=cloudpath, backend=backend)
     model.dist = 5.74
