@@ -1,28 +1,17 @@
 #!/bin/bash
-# W0415 G395H retrievals at model R = 30,000 on one A100 (JAX backend),
-# 16 ranks (rank 0 coordinates emcee, ranks 1-15 share the GPU through MPS
-# with fixed memory shares), in one of three configurations set by
-# $W0415_CONFIG (see W0415_R30K_GPU.py):
+# W0415 G395H retrieval at model R = 30,000 on one A100 (JAX backend),
+# 16 ranks: rank 0 coordinates emcee, ranks 1-15 share the GPU through MPS
+# with fixed memory shares. Configuration 'fwhm' of W0415_R30K_GPU.py:
+# fixed FWHM = 2.2, one tolerance (as the GPU16 run, now with the gc.freeze
+# fix, fewer progress-file writes, log-space cloud sums and the likelihood
+# over every data point).
+# Outputs: W0415_G395H_R30K_GPU16b
 #
-#   fwhm      fixed FWHM = 2.2, one tolerance (as the GPU16 run; now with the
-#             gc.freeze fix, fewer progress-file writes, log-space cloud sums
-#             and the likelihood over every data point)
-#   rfile     Shajib et al. (2025) R-file, two tolerances (NRS1/NRS2),
-#             post-pixelized LSF, retrieved resolution_scale
-#   rfile_mh  rfile + metallicity prior
+# Submit from the repository root after ./build:
 #
-# Submit from the repository root after ./build, e.g. all three:
+#   sbatch W0415_R30K_fwhm_slurm.sh
 #
-#   for c in fwhm rfile rfile_mh; do
-#       sbatch --job-name=W0415_$c --export=ALL,W0415_CONFIG=$c W0415_R30K_runs_slurm.sh
-#   done
-#
-# Output names (override with W0415_RUNNAME in --export):
-#   fwhm -> W0415_G395H_R30K_GPU16b, rfile -> W0415_G395H_R30K_Rfile,
-#   rfile_mh -> W0415_G395H_R30K_Rfile_MH
-# The R-file is made from the spectrum if it isn't there
-# (scripts/make_nirspec_R_file.py).
-#
+#SBATCH --job-name=W0415_fwhm
 #SBATCH --ntasks=16
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=2
@@ -54,19 +43,9 @@ eval `/usr/bin/modulecmd bash load openmpi-5.0.5`
 
 set -euo pipefail
 
-export W0415_CONFIG=${W0415_CONFIG:-fwhm}
-case "${W0415_CONFIG}" in
-    fwhm)     default_name=W0415_G395H_R30K_GPU16b ;;
-    rfile)    default_name=W0415_G395H_R30K_Rfile ;;
-    rfile_mh) default_name=W0415_G395H_R30K_Rfile_MH ;;
-    *) echo "unknown W0415_CONFIG=${W0415_CONFIG}"; exit 1 ;;
-esac
-export W0415_RUNNAME=${W0415_RUNNAME:-${default_name}}
-echo "config ${W0415_CONFIG}, outputs ${W0415_RUNNAME}, git $(git rev-parse --short HEAD)"
-
-if [[ "${W0415_CONFIG}" != fwhm && ! -f W0415_G395H_R_file.txt ]]; then
-    python scripts/make_nirspec_R_file.py W0415_G395H_spectrum.dat W0415_G395H_R_file.txt
-fi
+export W0415_CONFIG=fwhm
+export W0415_RUNNAME=W0415_G395H_R30K_GPU16b
+echo "config ${W0415_CONFIG}, outputs ${W0415_RUNNAME}, git $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 python -c "import jax; print(jax.__version__, jax.devices())"
