@@ -323,15 +323,18 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
                 lr = np.log(rsig)[:, None]
                 a1 = dr[None, :] / (sq2pi * radius[None, :] * lr)
                 a2 = -(np.log(radius[None, :] / rg[:, None])) ** 2 / (2 * lr ** 2)
+                # exp(a2) scaled by exp(-tmax) here and below (cancels
+                # exactly; no underflow when rg is far from the radius grid)
+                tmax = np.max(a2, axis=1)
                 q = PI * radius ** 2 * data[c, 1, loc1, :]
                 norm = np.zeros(L.size)
                 for i in range(nrad):
-                    norm = norm + (q[i] * a1[:, i] * np.exp(a2[:, i]))
+                    norm = norm + (q[i] * a1[:, i] * np.exp(a2[:, i] - tmax))
                 ndz = dtau / norm
                 rr = mierad[None, :]
                 a1 = dr[None, :] / (sq2pi * rr * lr)
                 a2 = -(np.log(rr / rg[:, None])) ** 2 / (2 * lr ** 2)
-                pir2ndz = ndz[:, None] * PI * rr ** 2 * a1 * np.exp(a2)   # (nL, nrad)
+                pir2ndz = ndz[:, None] * PI * rr ** 2 * a1 * np.exp(a2 - tmax[:, None])   # (nL, nrad)
                 # sums over radius as matrix products: (nL, nrad) @ (nrad, nmie)
                 ext[p, L] += pir2ndz @ data[c, 1].T
                 scat[p, L] += pir2ndz @ data[c, 0].T
@@ -343,15 +346,15 @@ def cloud_opacity_on_mie_grid(cloudprof, cloudrad, cloudsig, cloudmap,
                 arg1 = (-rr / (a * b)[:, None]) + np.log(dr)[None, :]
                 arg2 = ((1.0 - 3.0 * b) / b)[:, None] * np.log(rr)
                 argext = np.log(data[c, 1, loc1, :] * PI * radius ** 2.0)[None, :]
-                terms = np.exp(arg1 + arg2 + argext)
+                # log-sum-exp (shifted by the largest term), as clouds_mod:
+                # no underflow/overflow for extreme a, b
+                t = arg1 + arg2 + argext
+                tmax = np.max(t, axis=1)
+                terms = np.exp(t - tmax[:, None])
                 bot = np.zeros(L.size)
                 for i in range(nrad):
                     bot = bot + terms[:, i]
-                logcon = np.log(dtau / bot)
-                arg3 = (((2.0 * b) - 1.0) / b) * np.log(a * b)
-                lg = np.array([math.lgamma(x) for x in (1.0 - (2.0 * b)) / b])
-                ndz = np.exp(logcon + lg - arg3)
-                logcon = (arg3 + np.log(ndz)) - lg
+                logcon = np.log(dtau) - (tmax + np.log(bot))
                 base = np.exp(logcon[:, None] + arg1 + arg2)             # (nL, nrad)
                 pir2 = PI * radius ** 2
                 # The Fortran sums exp(logcon + arg1 + arg2 + log(Q pi r^2));
