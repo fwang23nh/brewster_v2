@@ -61,6 +61,15 @@ class Instrument:
         Maximum wavelength (um)
     R_file : str
         path to the R vs wl file
+    pixelized_lsf : bool, optional
+        Average the Gaussian LSF over each detector pixel (a post-pixelized
+        LSF) before sampling it at the pixel centre (default False). Use this
+        for undersampled data (FWHM below ~2 pixels); where the data are well
+        sampled it changes little. Pixel edges are halfway between
+        neighbouring observed wavelengths (symmetric at the ends and at
+        gaps). R (or fwhm) must then describe the LSF before pixelization,
+        as in Shajib et al. (2025) for NIRSpec. Works with an R-file and with
+        a fixed fwhm (in pixels).
     
     Methods
     -------
@@ -69,7 +78,8 @@ class Instrument:
         loads the R vs wl file
     """
     
-    def __init__(self, wavelength_range=None, R_file=None,obspec=None, fwhm=None):
+    def __init__(self, wavelength_range=None, R_file=None,obspec=None, fwhm=None,
+                 pixelized_lsf=False):
         self.wavelength_range = wavelength_range
         self.R_file = R_file
         self.R_data = None
@@ -82,10 +92,13 @@ class Instrument:
         self.obs_wl = None
         self.R_interp = None
         self.fwhm  = fwhm 
+        self.pixelized_lsf = bool(pixelized_lsf)
         
         # only load R if the user provides it
         if R_file:
             self.load_R_file()
+
+        self._check_sampling()
 
         self.dictionary = self.instrument_dic_gen()
 
@@ -135,6 +148,40 @@ class Instrument:
         except Exception as e:
             print(f'no such file: {e}')
 
+    def fwhm_pixels(self):
+        """LSF FWHM in pixels at each observed point (None if unknown)."""
+        if self.obspec is None:
+            return None
+        import specops
+        obs_wl = np.asarray(self.obspec[0, :], dtype=float)
+        if obs_wl.size < 2 or np.any(np.diff(obs_wl) <= 0):
+            return None
+        if self.fwhm is not None:
+            return np.full(obs_wl.size, float(self.fwhm))
+        if self.R is None or np.shape(self.R) != obs_wl.shape:
+            return None
+        lo, hi = specops.pixel_edges(obs_wl)
+        fw = (obs_wl / self.R) / (hi - lo)
+        if self.conv_mode is not None:
+            fw = np.where(self.conv_mode == 0, fw, np.nan)   # binned points
+        return fw
+
+    def _check_sampling(self):
+        """Warn if the data are undersampled and pixelized_lsf is off."""
+        if self.pixelized_lsf:
+            return
+        try:
+            fw = self.fwhm_pixels()
+        except Exception:
+            return
+        if fw is None or not np.any(fw < 2):
+            return
+        under = fw < 2
+        warnings.warn(
+            f"The LSF FWHM is below 2 pixels for {int(np.sum(under))} of {fw.size} "
+            f"observed points (min {np.nanmin(fw):.2f} pixels): the data are "
+            f"undersampled. Consider Instrument(..., pixelized_lsf=True).")
+
     def instrument_dic_gen(self):
         """
         Initialize telescope object using current parameters.
@@ -144,7 +191,8 @@ class Instrument:
                 'wavelength_range': self.wavelength_range,
                 'R_file': self.R_file,
                 'R_data': self.R_data,
-                 'fwhm': self.fwhm
+                 'fwhm': self.fwhm,
+                'pixelized_lsf': getattr(self, 'pixelized_lsf', False)
             }
         }
 
@@ -153,7 +201,8 @@ class Instrument:
             '- wavelength_range : ' + "%s" % (self.wavelength_range) + '\n' +\
             '- R_file : ' + "%s" % (self.R_file) + '\n' +\
             '- R_data : ' + "%s" % (self.R_data) + ' \n'+\
-            '- fwhm : ' + "%s" % (self.fwhm) + '\n'
+            '- fwhm : ' + "%s" % (self.fwhm) + '\n' +\
+            '- pixelized_lsf : ' + "%s" % (getattr(self, 'pixelized_lsf', False)) + '\n'
         return string
 
 
@@ -3457,6 +3506,7 @@ class ArgsGen:
         self.logf_flag = self.instrument.logf_flag #!!!!!!!!!!!!!!!!
         self.scales = self.instrument.scales
         self.conv_mode = self.instrument.conv_mode
+        self.pixelized_lsf = getattr(self.instrument, "pixelized_lsf", False)
         
         # Profile type and cloud parameters
         self.proftype = self.re_params.ptype

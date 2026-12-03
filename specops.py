@@ -5,6 +5,7 @@ from forward_model.build.bbconv import convfwhm
 from forward_model.build.bbconv import convr
 from collections import namedtuple
 from rotBroadInt import rot_int_cmj as rotBroad   
+from scipy.special import ndtr
 
 def region_indices(args_instance):
     """[(logf_flag, scale_flag, indices), ...] for the R-file regions.
@@ -56,6 +57,39 @@ def _conv_R(args_instance):
         from forward_model.backends import jax_conv
         return jax_conv.conv_non_uniform_R
     return conv_non_uniform_R
+
+
+def pixel_edges(obs_wl):
+    """(lower, upper) wavelength edges of each observed pixel.
+
+    Edges are halfway between neighbouring pixels. Where the spacing on one
+    side is more than 1.5 times that on the other (a detector gap, or the
+    ends of the spectrum) the pixel is taken to be symmetric, using the
+    spacing on the near side.
+    """
+    w = np.asarray(obs_wl, dtype=float)
+    if w.ndim != 1 or w.size < 2 or np.any(np.diff(w) <= 0):
+        raise ValueError("pixel edges need at least 2 increasing wavelengths")
+    d = np.diff(w)
+    left = np.concatenate(([d[0]], d))       # spacing to the previous pixel
+    right = np.concatenate((d, [d[-1]]))     # spacing to the next pixel
+    half_lo = np.where(left > 1.5 * right, right, left) / 2
+    half_hi = np.where(right > 1.5 * left, left, right) / 2
+    return w - half_lo, w + half_hi
+
+
+def _pixel_edges(args_instance):
+    """pixel_edges of the observed spectrum, cached on args_instance."""
+    obs_wl = args_instance.obspec[0, :]
+    cache = getattr(args_instance, "_pixel_edge_cache", None)
+    if cache is None or cache[0] is not obs_wl:
+        cache = (obs_wl, pixel_edges(obs_wl))
+        args_instance._pixel_edge_cache = cache
+    return cache[1]
+
+
+def _pixelized(args_instance):
+    return bool(getattr(args_instance, "pixelized_lsf", False))
 
 
 def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=True,do_conv=True):
@@ -158,7 +192,15 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
         if do_conv == True:
             # A retrieved resolution scale multiplies R, i.e. divides the FWHM.
             fwhm = args_instance.fwhm / getattr(params_instance, "resolution_scale", 1.0)
-            outspec= prism_non_uniform(args_instance.obspec,modspec,fwhm)
+            if _pixelized(args_instance):
+                # FWHM = fwhm pixels, then averaged over each pixel.
+                lo, hi = _pixel_edges(args_instance)
+                obs_wl = args_instance.obspec[0, :]
+                R_pix = obs_wl / (fwhm * (hi - lo))
+                outspec = _conv_R(args_instance)(modspec[1, :], modspec[0, :], R_pix,
+                                                 obs_wl, edges=(lo, hi))
+            else:
+                outspec= prism_non_uniform(args_instance.obspec,modspec,fwhm)
             wave=args_instance.obspec[0,:]
         else:
             outspec= modspec[1,:]
@@ -174,6 +216,7 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
             # Retrieved resolution scale (Retrieval_params(retrieve_resolution=True)):
             # applies to the spectroscopic resolving power, not to binned points.
             res_scale = getattr(params_instance, "resolution_scale", 1.0)
+            edges = _pixel_edges(args_instance) if _pixelized(args_instance) else None
 
             # R-file regions (unique [logf, scales] flag pairs), cached
             for logf_flag_val, scale_flag_val, or_indices in region_indices(args_instance):
@@ -182,17 +225,20 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
                 R_i = args_instance.R[or_indices]
                 R_spec = R_i * res_scale if res_scale != 1.0 else R_i
                 wl_i = obs_wl_i[or_indices]
+                edges_i = None if edges is None else (edges[0][or_indices], edges[1][or_indices])
 
                 if getattr(args_instance, 'conv_mode', None) is None:
                     # Four-column R files contain spectroscopic resolving powers.
-                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_spec, wl_i)
+                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_spec, wl_i, edges=edges_i)
                 else:
                     conv_value = args_instance.conv_mode[or_indices]
                     spec_i = np.zeros_like(wl_i)
                     spectroscopy = conv_value == 0
                     if np.any(spectroscopy):
                         spec_i[spectroscopy] = conv_R(
-                            modspec[1, :], modspec[0, :], R_spec[spectroscopy], wl_i[spectroscopy]
+                            modspec[1, :], modspec[0, :], R_spec[spectroscopy], wl_i[spectroscopy],
+                            edges=None if edges_i is None else
+                            (edges_i[0][spectroscopy], edges_i[1][spectroscopy])
                         )
                     for j in np.flatnonzero(conv_value == 1):
                         spec_i[j] = conv_binning_values(
@@ -287,12 +333,45 @@ def _gaussian_average(model_flux, model_wl, center, sigma):
     return np.sum(model_flux * weights), total
 
 
-def conv_non_uniform_R(model_flux, model_wl, R, obs_wl):
-    """Convolve a model spectrum onto observed wavelengths at variable resolving power."""
+def pixel_lsf_weights(model_wl, lo, hi, sigma):
+    """Gaussian LSF (sigma) averaged over the pixel [lo, hi], at model_wl.
+
+    Phi((x - lo)/sigma) - Phi((x - hi)/sigma), written so that neither tail
+    loses precision to cancellation.
+    """
+    u = (model_wl - lo) / sigma
+    v = (model_wl - hi) / sigma
+    return np.where(model_wl < 0.5 * (lo + hi), ndtr(u) - ndtr(v), ndtr(-v) - ndtr(-u))
+
+
+def _pixel_average(model_flux, model_wl, lo, hi, sigma):
+    weights = pixel_lsf_weights(model_wl, lo, hi, sigma)
+    total = np.sum(weights)
+    weights /= total
+    return np.sum(model_flux * weights), total
+
+
+def _lsf_average(model_flux, model_wl, i, center, sigma, edges):
+    if edges is None:
+        return _gaussian_average(model_flux, model_wl, center, sigma)
+    return _pixel_average(model_flux, model_wl, edges[0][i], edges[1][i], sigma)
+
+
+def conv_non_uniform_R(model_flux, model_wl, R, obs_wl, edges=None):
+    """Convolve a model spectrum onto observed wavelengths at variable resolving power.
+
+    The LSF is a Gaussian with FWHM = obs_wl / R. With edges=(lower, upper)
+    pixel edges it is also averaged over each pixel (a post-pixelized LSF,
+    for undersampled data); R is then the resolution before pixelization.
+    """
     model_flux = np.asarray(model_flux)
     model_wl = np.asarray(model_wl)
     R = np.asarray(R)
     obs_wl = np.asarray(obs_wl)
+    if edges is not None:
+        edges = (np.asarray(edges[0], dtype=float), np.asarray(edges[1], dtype=float))
+        if edges[0].shape != obs_wl.shape or edges[1].shape != obs_wl.shape:
+            raise ValueError("pixel edges must match obs_wl")
     convolved_flux = np.zeros_like(obs_wl)
     window_bounds = None
 
@@ -307,11 +386,12 @@ def conv_non_uniform_R(model_flux, model_wl, R, obs_wl):
             and np.all(np.isfinite(obs_wl)) and np.all(obs_wl > 0)
             and np.all(np.isfinite(R)) and np.all(R > 0)):
         sigmas = (obs_wl / R) / 2.355
-        lower = np.searchsorted(model_wl, obs_wl - sigma_limit * sigmas, side="left")
-        upper = np.searchsorted(model_wl, obs_wl + sigma_limit * sigmas, side="right")
+        lo, hi = (obs_wl, obs_wl) if edges is None else edges
+        lower = np.searchsorted(model_wl, lo - sigma_limit * sigmas, side="left")
+        upper = np.searchsorted(model_wl, hi + sigma_limit * sigmas, side="right")
         window_bounds = lower, upper
         peak_flux = np.max(np.abs(model_flux.astype(np.result_type(model_flux, float), copy=False)))
-        tail_weight = np.exp(-0.5 * sigma_limit ** 2)
+        tail_weight = np.exp(-0.5 * sigma_limit ** 2) if edges is None else ndtr(-sigma_limit)
 
     for i, center in enumerate(obs_wl):
         sigma = (center / R[i]) / 2.355
@@ -319,7 +399,7 @@ def conv_non_uniform_R(model_flux, model_wl, R, obs_wl):
             first, last = window_bounds[0][i], window_bounds[1][i]
             if 0 < last - first < model_wl.size:
                 window = slice(first, last)
-                flux, weight = _gaussian_average(model_flux[window], model_wl[window], center, sigma)
+                flux, weight = _lsf_average(model_flux[window], model_wl[window], i, center, sigma, edges)
                 # Bound the change from discarded samples, including the change
                 # in normalization. Fall back on sparse grids or when far-away
                 # high flux or cancellation can make the tails important.
@@ -327,6 +407,6 @@ def conv_non_uniform_R(model_flux, model_wl, R, obs_wl):
                 if (peak_flux + abs(flux)) * omitted <= 1e-12 * abs(flux) * weight:
                     convolved_flux[i] = flux
                     continue
-        convolved_flux[i], _ = _gaussian_average(model_flux, model_wl, center, sigma)
+        convolved_flux[i], _ = _lsf_average(model_flux, model_wl, i, center, sigma, edges)
 
     return convolved_flux
