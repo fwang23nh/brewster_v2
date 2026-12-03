@@ -109,7 +109,7 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
     import utils
 
     all_params,all_params_values =utils.get_all_parametres(re_params.dictionary)
-    params_master = namedtuple('params',all_params)
+    params_master = utils.params_namedtuple(tuple(all_params))
     params_instance = params_master(*theta)
 
     modspec = None 

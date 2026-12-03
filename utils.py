@@ -14,6 +14,7 @@ from scipy.interpolate import interp1d
 from scipy.interpolate import InterpolatedUnivariateSpline
 import TPmod
 from collections import namedtuple
+import functools
 from pathlib import Path
 import h5py
 import settings
@@ -1614,6 +1615,14 @@ def hansen_b_customized_distribution(x):
     return np.abs(0.2+0.05 * np.random.randn(x))
 
             
+
+@functools.lru_cache(maxsize=64)
+def params_namedtuple(all_params):
+    """The namedtuple class for a parameter list (a tuple of names), made
+    once. Making a new class on every likelihood call left cyclic garbage
+    that triggered full garbage collections every few hundred calls."""
+    return namedtuple('params', all_params)
+
 
 def gas_parameter_source(dic, gas, parameter):
     """Return the owner of a gas parameter; old configurations stay independent."""

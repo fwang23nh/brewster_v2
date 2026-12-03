@@ -73,6 +73,7 @@ def lnprob(theta,re_params):
         if the parameters are rejected by the priors or if NaNs occur.
     """
 
+    _freeze_setup_objects_once()
     args_instance=settings.runargs
     Priors_instance =Priors.Priors(theta,re_params,args_instance)
     # now check against the priors, if not beyond them, run the likelihood
@@ -87,6 +88,28 @@ def lnprob(theta,re_params):
         lnprb = -np.inf
     return lnprb
                                           
+
+_LNPROB_CALLS = 0
+_GC_FROZEN = False
+
+
+def _freeze_setup_objects_once(after=3):
+    """After a few likelihood calls (backend set-up and compilation done),
+    move every object that exists so far into Python's permanent generation
+    (gc.freeze), so later garbage collections don't rescan them. Full
+    collections over the whole JAX/Brewster heap took ~0.1 s here and, on
+    the cluster, seemed to stall ~1 in 450 calls by ~0.5 s, idling every
+    other emcee worker meanwhile. $BREWSTER_GC_FREEZE=0 turns this off."""
+    global _LNPROB_CALLS, _GC_FROZEN
+    if _GC_FROZEN:
+        return
+    _LNPROB_CALLS += 1
+    if _LNPROB_CALLS > after:
+        _GC_FROZEN = True
+        if os.environ.get("BREWSTER_GC_FREEZE", "1") != "0":
+            gc.collect()
+            gc.freeze()
+
 
 def lnlike(theta,re_params):
 
@@ -120,7 +143,7 @@ def lnlike(theta,re_params):
     all_params,all_params_values =utils.get_all_parametres(re_params.dictionary) 
     #make instrument instance as input parameter
     #arg_instance, save R-file into arg_instance
-    params_master = namedtuple('params',all_params)
+    params_master = utils.params_namedtuple(tuple(all_params))
     params_instance = params_master(*theta)
     args_instance=settings.runargs
 
@@ -274,7 +297,7 @@ def modelspec(theta,re_params,args_instance,gnostics):
     """
 
     all_params,all_params_values =utils.get_all_parametres(re_params.dictionary) 
-    params_master = namedtuple('params',all_params)
+    params_master = utils.params_namedtuple(tuple(all_params))
     params_instance = params_master(*theta)
 
 

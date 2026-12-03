@@ -302,7 +302,7 @@ class Priors:
 
         # -------- parameters --------
         self.all_params, _ = utils.get_all_parametres(re_params.dictionary)
-        self.params_master = namedtuple('params', self.all_params)
+        self.params_master = utils.params_namedtuple(tuple(self.all_params))
         self.param_index = {p: i for i, p in enumerate(self.all_params)}
         self.params_instance = self.params_master(*theta)
 
