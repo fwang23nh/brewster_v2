@@ -592,6 +592,15 @@ class Retrieval_params:
     num_finePress : int, optional
         Number of layers to build the fine pressure grid with, on which
         temperature is returned.
+    retrieve_resolution : bool, optional
+        Retrieve a scale factor, resolution_scale, on the instrumental
+        resolution (default False). R-file: the convolution uses
+        resolution_scale * R (spectroscopic points only, not binned ones);
+        fixed FWHM: the FWHM becomes fwhm / resolution_scale.
+    resolution_prior : tuple, optional
+        (mean, sigma, n_sigma) of the truncated Gaussian prior on
+        resolution_scale, truncated at mean +- n_sigma * sigma (default
+        (1.0, 0.05, 3)). Walkers start drawn from the same truncated Gaussian.
     MHprior : bool, optional
         Add a prior on the metallicity [M/H] (default False): a skew-normal
         matching the APOGEE solar neighbourhood, as in Brewster V1. With free
@@ -655,6 +664,8 @@ class Retrieval_params:
                  num_coarsePress = None,
                  num_finePress = None,
                  gas_parameter_sharing=None,
+                 retrieve_resolution=False,
+                 resolution_prior=(1.0, 0.05, 3),
                  MHprior=False,
                  MHprior_elements=None,
                  MHprior_gases=None,
@@ -717,6 +728,16 @@ class Retrieval_params:
         self.instrument=instrument
         self.vrad=vrad
         self.vsini=vsini
+        self.retrieve_resolution = bool(retrieve_resolution)
+        self.resolution_prior = tuple(resolution_prior)
+        if self.retrieve_resolution:
+            if len(self.resolution_prior) != 3:
+                raise ValueError("resolution_prior must be (mean, sigma, n_sigma).")
+            mu, sigma, nsig = self.resolution_prior
+            if not (sigma > 0 and nsig > 0 and mu - nsig * sigma > 0):
+                raise ValueError(
+                    "resolution_prior needs sigma > 0, n_sigma > 0 and "
+                    "mean - n_sigma * sigma > 0 (the scale must stay positive).")
         
         self.dictionary = self.retrieval_para_dic_gen(chemeq, gaslist, gastype_list,fwhm,do_fudge, ptype,self.num_coarsePress,self.num_finePress,do_clouds,npatches,cloud_name,cloud_type,cloudpatch_index,particle_dis)
         if gas_parameter_sharing:
@@ -1276,6 +1297,16 @@ class Retrieval_params:
             return dictionary
     
     
+    def _resolution_scale_entry(self):
+        """resolution_scale: truncated Gaussian prior and starting values."""
+        mu, sigma, nsig = self.resolution_prior
+        return {
+            'initialization': None,
+            'MC_init_dis': ['truncated_gaussian', mu, sigma],
+            'MC_prior_range': [nsig, nsig],
+            'Multinest_prior': ['truncated_gaussian', mu, sigma, nsig, nsig],
+        }
+
     def refinement_params_dic_gen(self):
         """
         Initialize model configuration dictionary based on the specified method.
@@ -1322,6 +1353,8 @@ class Retrieval_params:
                         'MC_prior_range':[0,100],
                         'Multinest_prior':None
                     }
+            if getattr(self, 'retrieve_resolution', False):
+                dictionary['params']['resolution_scale'] = self._resolution_scale_entry()
                 
             if getattr(self, "instrument", None) is not None and getattr(self.instrument, "scales", None) is not None:
                 scales_parameter_max = int(np.max(self.instrument.scales))
@@ -1371,6 +1404,8 @@ class Retrieval_params:
                         'MC_prior_range': [0,100],
                         'Multinest_prior': ['uniform',0,100]
                     }
+            if getattr(self, 'retrieve_resolution', False):
+                dictionary['params']['resolution_scale'] = self._resolution_scale_entry()
           
             if getattr(self, "instrument", None) is not None and getattr(self.instrument, "scales", None) is not None:
                     scales_parameter_max = int(np.max(self.instrument.scales))

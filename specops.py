@@ -156,7 +156,9 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
     if args_instance.fwhm is not None:
         # Use convolution for Spex
         if do_conv == True:
-            outspec= prism_non_uniform(args_instance.obspec,modspec,args_instance.fwhm)
+            # A retrieved resolution scale multiplies R, i.e. divides the FWHM.
+            fwhm = args_instance.fwhm / getattr(params_instance, "resolution_scale", 1.0)
+            outspec= prism_non_uniform(args_instance.obspec,modspec,fwhm)
             wave=args_instance.obspec[0,:]
         else:
             outspec= modspec[1,:]
@@ -169,24 +171,28 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
             # Non-uniform resolution using user-supplied R file
             outspec= np.zeros_like(args_instance.obspec[1,:])
             conv_R = _conv_R(args_instance)
+            # Retrieved resolution scale (Retrieval_params(retrieve_resolution=True)):
+            # applies to the spectroscopic resolving power, not to binned points.
+            res_scale = getattr(params_instance, "resolution_scale", 1.0)
 
             # R-file regions (unique [logf, scales] flag pairs), cached
             for logf_flag_val, scale_flag_val, or_indices in region_indices(args_instance):
                 obs_wl_i = args_instance.obspec[0, :]
 
                 R_i = args_instance.R[or_indices]
+                R_spec = R_i * res_scale if res_scale != 1.0 else R_i
                 wl_i = obs_wl_i[or_indices]
 
                 if getattr(args_instance, 'conv_mode', None) is None:
                     # Four-column R files contain spectroscopic resolving powers.
-                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_i, wl_i)
+                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_spec, wl_i)
                 else:
                     conv_value = args_instance.conv_mode[or_indices]
                     spec_i = np.zeros_like(wl_i)
                     spectroscopy = conv_value == 0
                     if np.any(spectroscopy):
                         spec_i[spectroscopy] = conv_R(
-                            modspec[1, :], modspec[0, :], R_i[spectroscopy], wl_i[spectroscopy]
+                            modspec[1, :], modspec[0, :], R_spec[spectroscopy], wl_i[spectroscopy]
                         )
                     for j in np.flatnonzero(conv_value == 1):
                         spec_i[j] = conv_binning_values(
