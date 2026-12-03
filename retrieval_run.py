@@ -36,6 +36,83 @@ def tolerance_parameter_customized_distribution(x):
     return np.log10((np.random.rand(x)* (max(args_instance.obspec[2,:]**2)*(0.1 - 0.01))) + (0.01*min(args_instance.obspec[2,10::3]**2))) 
 
 
+# emcee iterations at which the chain snapshot and last positions are saved
+SNAPSHOT_ITERATIONS = frozenset([10, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000,
+                                 6000, 7000, 8000, 9000, 10000, 11000, 12000, 15000, 18000,
+                                 19000, 20000, 21000, 22000, 23000, 24000, 25000, 26000,
+                                 27000, 28000, 29000, 30000, 35000, 40000, 45000, 50000,
+                                 55000, 60000, 65000])
+
+
+def progress_report_due(k):
+    """Whether to write the runtimes and status-ball files after iteration k
+    (1-based): each of the first 10 iterations, every 100th up to 999, then
+    with the chain snapshots."""
+    return k <= 10 or (k < 1000 and k % 100 == 0) or k in SNAPSHOT_ITERATIONS
+
+
+def write_runtimes(rfile, k, cycles):
+    """Append the iteration times since the last entry: one entry per
+    iteration for the first 10, then the mean over the iterations since the
+    previous entry."""
+    if not cycles:
+        return
+    with open(rfile, "a") as times:
+        if k <= 10:
+            for t in cycles:
+                times.write("*****TIME FOR CYCLE*****\n%s\n" % t)
+        else:
+            times.write("*****MEAN TIME PER CYCLE, CYCLES %d-%d*****\n%s\n"
+                        % (k - len(cycles) + 1, k, float(np.mean(cycles))))
+
+
+def write_status_ball(statfile, k, result, sampler, args_instance):
+    """Overwrite the status-ball file with the current state of the sampler."""
+    with open(statfile, "w") as f:
+        f.write("****Iteration*****")
+        f.write(str(k))
+        f.write("****Reduced Chi2*****")
+        f.write(str(result.log_prob * -2.0/(args_instance.obspec.shape[1] / 3.0)))
+        f.write("****Accept Fraction*****")
+        f.write(str(sampler.acceptance_fraction))
+        f.write("*****Values****")
+        f.write(str(result.coords))
+
+
+def run_sampler(sampler, p0, niter, io_config_instance, args_instance):
+    """Run emcee for niter iterations, writing the progress files (runtimes,
+    status ball) at progress_report_due() iterations and the chain snapshot
+    and last positions at SNAPSHOT_ITERATIONS."""
+    k = 0
+    # Progress files (runtimes, status ball) are written only now and then:
+    # each write opens/closes a file on (often network) home storage. See
+    # progress_report_due() for when.
+    cycles = []             # cycle times since the last runtimes entry
+    last = time.perf_counter()
+    result = None
+    for result in sampler.sample(p0, iterations=niter):
+        now = time.perf_counter()
+        k = k+1
+        cycles.append(now - last)
+        last = now
+        if progress_report_due(k):
+            write_runtimes(io_config_instance.rfile, k, cycles)
+            cycles = []
+            write_status_ball(io_config_instance.statfile, k, result, sampler, args_instance)
+
+        if k in SNAPSHOT_ITERATIONS:
+            chain=sampler.chain
+            lnprob=sampler.lnprobability
+            output=[chain,lnprob]
+            pickle.dump(output,open(io_config_instance.outdir+io_config_instance.picdump,"wb"),protocol=4)
+            pickle.dump(chain[:,k-1,:], open(io_config_instance.chaindump,'wb'))
+
+    # final state, if the last iteration wasn't a report point
+    if result is not None and not progress_report_due(k):
+        write_runtimes(io_config_instance.rfile, k, cycles)
+        write_status_ball(io_config_instance.statfile, k, result, sampler, args_instance)
+
+
 def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
     """
     Main driver routine for running a Brewster atmospheric retrieval.
@@ -188,43 +265,13 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
         # '''
         # run the sampler
         print("running the sampler")
-        clock = np.empty(80000)
-        k = 0
         times = open(io_config_instance.rfile, "w")
         times.close()
         if io_config_instance.runtest == 0 and model_config_instance.fresh == 0:
             pos, prob, state = sampler.run_mcmc(p0,model_config_instance.nburn)
             sampler.reset()
             p0 = pos
-        for result in sampler.sample(p0, iterations=model_config_instance.niter):
-            clock[k] = time.perf_counter()
-            if k > 1:
-                tcycle = clock[k] - clock[k-1]
-                times = open(io_config_instance.rfile, "a")
-                times.write("*****TIME FOR CYCLE*****\n")
-                times.write(str(tcycle))
-                times.close()
-            k = k+1
-            position = result.coords
-            f = open(io_config_instance.statfile, "w")
-            f.write("****Iteration*****")
-            f.write(str(k))
-            f.write("****Reduced Chi2*****")
-            f.write(str(result.log_prob * -2.0/(args_instance.obspec.shape[1] / 3.0)))
-            f.write("****Accept Fraction*****")
-            f.write(str(sampler.acceptance_fraction))
-            f.write("*****Values****")
-            f.write(str(result.coords))
-            f.close()
-
-            if (k==10 or k==1000 or k==1500 or k==2000 or k==2500 or k==3000 or k==3500 or k==4000 or k==4500 or k==5000 or k==6000 or k==7000 or k==8000 or k==9000 or k==10000 or k==11000 or k==12000 or k==15000 or k==18000 or k==19000 or k==20000 or k==21000 or k==22000 or k==23000 or k==24000 or k==25000 or k==26000 or k==27000 or k==28000 or k==29000 or k == 30000 or k == 35000 or k == 40000 or k == 45000 or k == 50000 or k == 55000 or k == 60000 or k == 65000):
-                chain=sampler.chain
-                lnprob=sampler.lnprobability
-                output=[chain,lnprob]
-                pickle.dump(output,open(io_config_instance.outdir+io_config_instance.picdump,"wb"),protocol=4)
-                pickle.dump(chain[:,k-1,:], open(io_config_instance.chaindump,'wb'))
-
-
+        run_sampler(sampler, p0, model_config_instance.niter, io_config_instance, args_instance)
 
         # get rid of problematic bit of sampler object
         del sampler.__dict__['pool']
