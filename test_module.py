@@ -47,6 +47,62 @@ __email__ = ""
 __status__ = "Development"
 
 
+_LAST_PRIOR_OK = False
+
+
+def lnprob_shared(theta):
+    """lnprob(theta, settings.re_params), for emcee's MPI pool.
+
+    emcee pickles the function and its args with every task, and rank 0 does
+    that alone: with args=(re_params,) that was ~80 kB per walker for a
+    fixed-FWHM run and ~285 kB with an R-file (re_params holds the
+    Instrument, with the spectrum and R-file data). Every rank builds the
+    same re_params before the pool starts (retrieval_run sets
+    settings.re_params), so only theta needs to travel.
+
+    Every $BREWSTER_CALL_STATS calls (default 20000; 0 = off) a rank prints
+    a line: calls, the fraction that passed the prior (and so ran the forward
+    model) and the mean time of each kind, so a retrieval log shows where
+    the time goes.
+    """
+    t0 = time.perf_counter()
+    out = lnprob(theta, settings.re_params)
+    _call_stats(time.perf_counter() - t0)
+    return out
+
+
+_STATS = None
+
+
+def _call_stats(dt):
+    global _STATS
+    if _STATS is None:
+        every = int(os.environ.get("BREWSTER_CALL_STATS", "20000") or 0)
+        _STATS = dict(every=every, n=0, n_ok=0, t_ok=0.0, t_rej=0.0, t_start=time.perf_counter())
+    st = _STATS
+    if st["every"] <= 0:
+        return
+    st["n"] += 1
+    if _LAST_PRIOR_OK:
+        st["n_ok"] += 1
+        st["t_ok"] += dt
+    else:
+        st["t_rej"] += dt
+    if st["n"] % st["every"] == 0:
+        try:
+            from mpi4py import MPI
+            rank = MPI.COMM_WORLD.Get_rank()
+        except Exception:
+            rank = 0
+        n, n_ok = st["n"], st["n_ok"]
+        wall = time.perf_counter() - st["t_start"]
+        busy = st["t_ok"] + st["t_rej"]
+        print(f"[call stats] rank {rank}: {n} calls, {n_ok / n:.0%} passed the prior, "
+              f"{1e3 * st['t_ok'] / max(n_ok, 1):.1f} ms per likelihood, "
+              f"{1e3 * st['t_rej'] / max(n - n_ok, 1):.2f} ms per prior rejection, "
+              f"busy {busy / wall:.0%} of {wall / 3600:.2f} h", flush=True)
+
+
 def lnprob(theta,re_params):
 
     """
@@ -78,7 +134,9 @@ def lnprob(theta,re_params):
     Priors_instance =Priors.Priors(theta,re_params,args_instance)
     # now check against the priors, if not beyond them, run the likelihood
     lp = Priors_instance.priors
-    if not np.isfinite(lp):
+    global _LAST_PRIOR_OK
+    _LAST_PRIOR_OK = bool(np.isfinite(lp))
+    if not _LAST_PRIOR_OK:
         return -np.inf
     # run the likelihood
     lnlike_value = lnlike(theta,re_params)

@@ -255,13 +255,18 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
             #         p0[:,i] = (np.random.rand(model_config_instance.nwalkers).reshape(model_config_instance.nwalkers)*0.5) + p0[:,i]
                     
                     
+        # Every rank has built the same re_params by now; the workers read it
+        # from settings instead of receiving a pickled copy with every task
+        # (test_module.lnprob_shared).
+        settings.re_params = re_params
+
         # Now we set up the MPI bits
         pool = MPIPool()
         if not pool.is_master():
             pool.wait()
             sys.exit()
 
-        sampler = emcee.EnsembleSampler(model_config_instance.nwalkers, model_config_instance.ndim,test_module.lnprob,args=(re_params,),pool=pool)
+        sampler = emcee.EnsembleSampler(model_config_instance.nwalkers, model_config_instance.ndim,test_module.lnprob_shared,pool=pool)
         # '''
         # run the sampler
         print("running the sampler")
