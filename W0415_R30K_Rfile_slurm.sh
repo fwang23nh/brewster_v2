@@ -56,6 +56,10 @@ python -c "import jax; print(jax.__version__, jax.devices())"
 # several JAX processes on one GPU: don't let each grab 75% of its memory
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
+# keep compiled GPU kernels between runs: the first iteration took ~10 min
+# (each of the 15 ranks compiling every kernel; one took 2 min)
+export JAX_COMPILATION_CACHE_DIR=/beegfs/car/bb/jax_cache
+
 # optional MPS (does nothing where it isn't installed)
 source scripts/gpu_mps.sh
 start_gpu_mps
@@ -63,7 +67,7 @@ share_gpu_memory $(( SLURM_NTASKS - 1 ))    # rank 0 (emcee coordinator) doesn't
 
 start=$(date +%s)
 mpirun -np ${SLURM_NTASKS} -x PATH -x PYTHONPATH -x LD_LIBRARY_PATH \
-    ${MPS_MPIRUN_ARGS[@]+"${MPS_MPIRUN_ARGS[@]}"} -x W0415_RUNNAME -x W0415_CONFIG \
+    ${MPS_MPIRUN_ARGS[@]+"${MPS_MPIRUN_ARGS[@]}"} -x W0415_RUNNAME -x W0415_CONFIG -x JAX_COMPILATION_CACHE_DIR \
     python W0415_R30K_GPU.py > /beegfs/car/bb/${W0415_RUNNAME}.log 2>&1
 end=$(date +%s)
 echo "Elapsed: $(( (end-start)/86400 ))d $(( (end-start)%86400/3600 ))h $(( (end-start)%3600/60 ))m"

@@ -45,6 +45,14 @@ def main(argv=None):
                          "test_module.lnlike; w0415: the W0415 R30K retrieval set-up "
                          "(W0415_R30K_GPU.setup: fixed FWHM, vrad, vsini, KCl slab) with "
                          "synthetic opacities, timing test_module.lnprob as emcee calls it")
+    ap.add_argument("--config", default="fwhm", choices=("fwhm", "rfile", "rfile_mh"),
+                    help="W0415_R30K_GPU configuration for --setup w0415")
+    ap.add_argument("--thetas", help="--setup w0415: .npy of parameter vectors (e.g. "
+                    "posterior walkers) to cycle through instead of one starting walker")
+    ap.add_argument("--fixed-scale", dest="fixed_scale", action="store_true",
+                    help="set resolution_scale to 1 in every theta")
+    ap.add_argument("--no-pixel", dest="no_pixel", action="store_true",
+                    help="turn the post-pixelized LSF off")
     ap.add_argument("--json")
     a = ap.parse_args(argv)
     a.xpath = a.xlist = a.cloudpath = None
@@ -59,9 +67,21 @@ def main(argv=None):
     import test_module
     import specops
 
+    thetas = None
     if a.setup == "w0415":
         re_params, theta, args = build_w0415(a)
         call = test_module.lnprob
+        if a.no_pixel:
+            args.pixelized_lsf = False
+        if a.thetas:
+            import utils
+            names = utils.get_all_parametres(re_params.dictionary)[0]
+            thetas = np.load(a.thetas)
+            if thetas.ndim != 2 or thetas.shape[1] != len(names):
+                raise ValueError(f"{a.thetas}: shape {thetas.shape}, need (n, {len(names)})")
+            if a.fixed_scale and "resolution_scale" in names:
+                thetas[:, names.index("resolution_scale")] = 1.0
+            theta = thetas[0]
     else:
         from benchmarks.profile_likelihood import build_run
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -70,6 +90,9 @@ def main(argv=None):
     t0 = time.perf_counter()
     for _ in range(3):                      # backend set-up, compile, warm up
         lnl = call(theta, re_params)
+    if thetas is not None:                  # compile every shape the walkers need
+        for th in thetas[:: max(1, len(thetas) // 20)]:
+            call(th, re_params)
     t_warm = time.perf_counter() - t0
 
     # time the main steps of each call (median per rank)
@@ -92,6 +115,8 @@ def main(argv=None):
     rot = specops._rot_broad
     specops._rot_broad = lambda args_instance: timed("rotational broadening", rot(args_instance))
     specops.prism_non_uniform = timed("FWHM convolution (Fortran)", specops.prism_non_uniform)
+    conv = specops._conv_R
+    specops._conv_R = lambda args_instance: timed("R convolution (per region)", conv(args_instance))
     if a.setup != "w0415":
         call = test_module.lnlike
 
@@ -101,7 +126,8 @@ def main(argv=None):
     busy = []
     while time.perf_counter() - start < a.seconds:
         t1 = time.perf_counter()
-        call(theta, re_params)
+        th = theta if thetas is None else thetas[(rank + n * size) % len(thetas)]
+        call(th, re_params)
         busy.append(time.perf_counter() - t1)
         n += 1
     elapsed = time.perf_counter() - start
@@ -121,7 +147,10 @@ def main(argv=None):
             dev = f"{d.platform}:{d.device_kind}"
         from forward_model import backends
         rt = getattr(backends.backend_for(args), "rt", "-")
-        what = ("W0415 R30K retrieval set-up (lnprob)" if a.setup == "w0415"
+        what = (f"W0415 R30K retrieval set-up (lnprob), config {a.config}"
+                f"{', thetas ' + a.thetas if a.thetas else ''}"
+                f"{', resolution_scale = 1' if a.fixed_scale else ''}"
+                f"{', no pixelization' if a.no_pixel else ''}" if a.setup == "w0415"
                 else f"R={a.R:g} {a.w1}-{a.w2} um")
         print(f"backend={a.backend} (RT: {rt}) {what}, {size} rank(s) on {dev or 'CPU'}")
         for r in per_rank:
@@ -153,7 +182,8 @@ def build_w0415(a):
 
     install_synthetic_opacities(utils, 30000.0, *run.WAVELENGTH_RANGE)
     re_params, model, io, inst, obspec = run.setup(
-        xpath="synthetic/", cloudpath="synthetic/", outdir="/tmp/", backend=a.backend)
+        xpath="synthetic/", cloudpath="synthetic/", outdir="/tmp/", backend=a.backend,
+        config=a.config)
     args = utils.ArgsGen(re_params, model, inst, obspec)
     settings.init(args)
     settings.cia = args.cia
