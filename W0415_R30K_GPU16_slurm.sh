@@ -25,7 +25,8 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --gres=gpu:1
 #SBATCH --mem=64G
-#SBATCH --time=4-00:00:00
+#SBATCH --mail-type=ALL    
+#SBATCH --time=20:00:00
 #SBATCH --output=W0415_R30K_GPU16_%j.log
 #SBATCH --partition=gpu
 
