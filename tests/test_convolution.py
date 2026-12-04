@@ -69,3 +69,31 @@ def test_jax_convolution_cache_follows_grid_changes():
     obs, R = regions[0], Rs[0]
     np.testing.assert_allclose(jax_conv.conv_non_uniform_R(2 * fl, wl, R, obs),
                                specops.conv_non_uniform_R(2 * fl, wl, R, obs), rtol=1e-13)
+
+
+@pytest.mark.parametrize("pixel", [False, True])
+def test_resolution_scale_matches_and_keeps_shapes(pixel):
+    """A different resolution scale every call (retrieved resolution_scale,
+    plus vrad shifts) gives the specops result and compiles only a couple of
+    kernel shapes (each new shape is a GPU compile in every MPI rank)."""
+    import specops
+    from forward_model.backends import jax_conv
+    rng = np.random.default_rng(3)
+    wl = np.exp(np.linspace(np.log(2.85), np.log(5.17), 17866))
+    fl = 1 + 0.2 * np.sin(wl * 300) + 0.1 * rng.random(wl.size)
+    obs = np.linspace(2.9, 5.1, 3200)
+    R = 2700 + 300 * (obs - 2.9)
+    edges = specops.pixel_edges(obs) if pixel else None
+    jax_conv._window_average.clear_cache()
+    jax_conv._caches.clear()
+    for k in range(40):
+        s = rng.uniform(0.85, 1.15)
+        w = wl * (1 + rng.normal(48, 3) / 3e5)
+        out = jax_conv.conv_non_uniform_R(fl, w, R, obs, edges=edges, scale=s)
+        if k % 10 == 0:
+            ref = specops.conv_non_uniform_R(fl, w, R * s, obs, edges=edges)
+            np.testing.assert_allclose(out, ref, rtol=1e-12)
+            np.testing.assert_allclose(
+                specops.conv_non_uniform_R(fl, w, R, obs, edges=edges, scale=s), ref, rtol=1e-14)
+    assert jax_conv._window_average._cache_size() <= 2
+    assert len(jax_conv._caches) == 1                  # cached per region, not per scale

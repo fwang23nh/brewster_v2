@@ -191,14 +191,15 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
         # Use convolution for Spex
         if do_conv == True:
             # A retrieved resolution scale multiplies R, i.e. divides the FWHM.
-            fwhm = args_instance.fwhm / getattr(params_instance, "resolution_scale", 1.0)
+            res_scale = getattr(params_instance, "resolution_scale", 1.0)
+            fwhm = args_instance.fwhm / res_scale
             if _pixelized(args_instance):
                 # FWHM = fwhm pixels, then averaged over each pixel.
                 lo, hi = _pixel_edges(args_instance)
                 obs_wl = args_instance.obspec[0, :]
-                R_pix = obs_wl / (fwhm * (hi - lo))
+                R_pix = obs_wl / (args_instance.fwhm * (hi - lo))
                 outspec = _conv_R(args_instance)(modspec[1, :], modspec[0, :], R_pix,
-                                                 obs_wl, edges=(lo, hi))
+                                                 obs_wl, edges=(lo, hi), scale=res_scale)
             else:
                 outspec= prism_non_uniform(args_instance.obspec,modspec,fwhm)
             wave=args_instance.obspec[0,:]
@@ -223,22 +224,23 @@ def proc_spec(inputspec,theta,re_params, args_instance, do_scales=True,do_shift=
                 obs_wl_i = args_instance.obspec[0, :]
 
                 R_i = args_instance.R[or_indices]
-                R_spec = R_i * res_scale if res_scale != 1.0 else R_i
                 wl_i = obs_wl_i[or_indices]
                 edges_i = None if edges is None else (edges[0][or_indices], edges[1][or_indices])
 
                 if getattr(args_instance, 'conv_mode', None) is None:
                     # Four-column R files contain spectroscopic resolving powers.
-                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_spec, wl_i, edges=edges_i)
+                    spec_i = conv_R(modspec[1, :], modspec[0, :], R_i, wl_i, edges=edges_i,
+                                    scale=res_scale)
                 else:
                     conv_value = args_instance.conv_mode[or_indices]
                     spec_i = np.zeros_like(wl_i)
                     spectroscopy = conv_value == 0
                     if np.any(spectroscopy):
                         spec_i[spectroscopy] = conv_R(
-                            modspec[1, :], modspec[0, :], R_spec[spectroscopy], wl_i[spectroscopy],
+                            modspec[1, :], modspec[0, :], R_i[spectroscopy], wl_i[spectroscopy],
                             edges=None if edges_i is None else
-                            (edges_i[0][spectroscopy], edges_i[1][spectroscopy])
+                            (edges_i[0][spectroscopy], edges_i[1][spectroscopy]),
+                            scale=res_scale
                         )
                     for j in np.flatnonzero(conv_value == 1):
                         spec_i[j] = conv_binning_values(
@@ -357,16 +359,19 @@ def _lsf_average(model_flux, model_wl, i, center, sigma, edges):
     return _pixel_average(model_flux, model_wl, edges[0][i], edges[1][i], sigma)
 
 
-def conv_non_uniform_R(model_flux, model_wl, R, obs_wl, edges=None):
+def conv_non_uniform_R(model_flux, model_wl, R, obs_wl, edges=None, scale=1.0):
     """Convolve a model spectrum onto observed wavelengths at variable resolving power.
 
-    The LSF is a Gaussian with FWHM = obs_wl / R. With edges=(lower, upper)
+    The LSF is a Gaussian with FWHM = obs_wl / (R * scale) (scale: a
+    retrieved resolution scale, resolution_scale). With edges=(lower, upper)
     pixel edges it is also averaged over each pixel (a post-pixelized LSF,
     for undersampled data); R is then the resolution before pixelization.
     """
     model_flux = np.asarray(model_flux)
     model_wl = np.asarray(model_wl)
     R = np.asarray(R)
+    if scale != 1.0:
+        R = R * scale
     obs_wl = np.asarray(obs_wl)
     if edges is not None:
         edges = (np.asarray(edges[0], dtype=float), np.asarray(edges[1], dtype=float))
