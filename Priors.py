@@ -504,35 +504,25 @@ class Priors:
             if self.resolved_prior_dict['logP3'] is None:
                 self.resolved_prior_dict['logP3'] = ['uniform',phi[self.param_index['logP1']],np.log10(press[-1])]
 
-        elif pt == 7:
-            # NO INVERSION : T3 = T1 + d_T2 + d_T3,   T2 = T1 + d_T2 --> T3 > T2 > T1
-            if self.resolved_prior_dict['T2'] is None:
-                #T2 > T1 
-                self.resolved_prior_dict['T2'] = [
-                    'uniform',
-                    phi[self.param_index['T1']],
-                    phi[self.param_index['T1']] + 1000.
-                ]
-                
-            if self.resolved_prior_dict['T3'] is None:
-                # T3 > T2
-                self.resolved_prior_dict['T3'] = [
-                    'uniform',
-                    phi[self.param_index['T2']],
-                    phi[self.param_index['T2']] + 1000.
-                ]
+        pt7_ordered = []
+        if pt == 7:
+            # The T nodes and Tint need explicit priors: an identity [0, 1]
+            # transform is not a usable temperature prior.
+            for name in ['Tint', 'T1', 'T2', 'T3']:
+                if self.resolved_prior_dict.get(name) is None:
+                    raise ValueError(f"PT7 parameter {name} requires an explicit Multinest_prior")
 
-            if self.resolved_prior_dict['Tint'] is None:
-                # Tint > T3
-                self.resolved_prior_dict['Tint'] = [
-                    'uniform',
-                    phi[self.param_index['T3']],
-                    phi[self.param_index['T3']] + 1000.
-                ]
+            if not self.re_params.dictionary['pt'].get('inversion', False):
+                # NO INVERSION: T2, T3 and Tint are set after the loop,
+                # conditional on the previous node.
+                pt7_ordered = ['T2', 'T3', 'Tint']
 
         #LOOP
         for name in self.ptpara:
             idx = self.param_index[name]
+
+            if name in pt7_ordered:
+                continue
 
             prior_spec = self.resolved_prior_dict.get(name)
 
@@ -543,6 +533,37 @@ class Priors:
 
             else:
                 phi[idx] = self._apply_prior(cube[idx],prior_spec)
+
+        if pt7_ordered:
+            # NO INVERSION: T1 < T2 < T3 < Tconnect, sampled in that order.
+            # T1 uses its own prior (done in the loop). Each later node is
+            # uniform between max(previous node, own lower bound) and its own
+            # upper bound. Tint is bounded below so that Tconnect > T3, with
+            # Tconnect = (3/4 Tint^4 (2/3 + 0.1))^(1/4) as in TPmod ptype 7.
+            # These conditional uniforms are not uniform over the ordered region.
+            tconnect_factor = ((3/4) * ((2/3) + 0.1))**(1/4)
+
+            bounds = {}
+            for name in ['T1', 'T2', 'T3', 'Tint']:
+                spec = self.resolved_prior_dict[name]
+                if spec[0] != 'uniform':
+                    raise ValueError(f"PT7 non-inversion prior needs ['uniform', lower, upper] for {name}")
+                bounds[name] = [spec[1], spec[2]]
+            # every conditional range must be non-empty
+            if not (bounds['T1'][1] <= bounds['T2'][1] <= bounds['T3'][1]
+                    <= tconnect_factor * bounds['Tint'][1]):
+                raise ValueError("PT7 non-inversion prior needs upper(T1) <= upper(T2) <= upper(T3) <= "
+                                 "%.4f * upper(Tint) (Tconnect at the Tint upper bound)" % tconnect_factor)
+
+            T1 = phi[self.param_index['T1']]
+            idx = self.param_index['T2']
+            phi[idx] = uniform_prior(cube[idx], max(T1, bounds['T2'][0]), bounds['T2'][1])
+            T2 = phi[idx]
+            idx = self.param_index['T3']
+            phi[idx] = uniform_prior(cube[idx], max(T2, bounds['T3'][0]), bounds['T3'][1])
+            T3 = phi[idx]
+            idx = self.param_index['Tint']
+            phi[idx] = uniform_prior(cube[idx], max(T3 / tconnect_factor, bounds['Tint'][0]), bounds['Tint'][1])
 
 
     #CLOUD TRANSFORM
@@ -809,15 +830,15 @@ class Priors:
             prior_T_overall=False
             if prior_T_params==True:
                 T = TPmod.set_prof(self.args_instance.proftype, self.args_instance.coarsePress,self.args_instance.press, self.intemp)
-                # # To allow a temperature inversion, use the original check below
-                # # and comment out the non-inversion block that follows.
-                # prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.)
-
-                # Non-inversion prior.
-                Tconnect = (((3/4) * self.params_instance.Tint**4) * ((2/3) + 0.1))**(1/4)
-                prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.) \
-                    and (self.params_instance.T1 < self.params_instance.T2 < self.params_instance.T3 < Tconnect) \
-                    and np.all(np.diff(T) >= 0.0)
+                if self.re_params.dictionary['pt'].get('inversion', False):
+                    # Inversion allowed.
+                    prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.)
+                else:
+                    # Non-inversion prior.
+                    Tconnect = (((3/4) * self.params_instance.Tint**4) * ((2/3) + 0.1))**(1/4)
+                    prior_T_overall = (min(T) > 1.0) and (max(T) < 6000.) \
+                        and (self.params_instance.T1 < self.params_instance.T2 < self.params_instance.T3 < Tconnect) \
+                        and np.all(np.diff(T) >= 0.0)
 
         elif self.args_instance.proftype==1:
             prior_T_params=(min(self.intemp) > 1.0) and (max(self.intemp) < 6000.)
@@ -959,24 +980,19 @@ class Priors:
             cloudname_set = []
             for i in range(npatches):
                 for key in self.re_params.dictionary['cloud'][f'patch {i+1}']:
-                    if 'clear' not in key and key not in cloudname_set:
+                    if not re.fullmatch(r'clear(?:_\d+)?', key, re.IGNORECASE) and key not in cloudname_set:
                         cloudname_set.append(key)
 
             nclouds = len(cloudname_set)
 
-            # classify clouds 
-            pattern_dis = re.compile(r'\b(deck|slab)\b', re.IGNORECASE)
-            pattern_opa = re.compile(r'\b(powerlaw|grey|Mie)\b', re.IGNORECASE)
-
+            # classify clouds with the same parser used by the forward model
             cloud_distype = []
             cloud_opatype = []
 
             for name in cloudname_set:
-                dis = pattern_dis.search(name)
-                opa = pattern_opa.search(name)
-
-                cloud_distype.append(dis.group(1).lower() if dis else 'unknown')
-                cloud_opatype.append(opa.group(1).lower() if opa else 'unknown')
+                dist, opa = cloud_dic_new._parse_cloud_type(name)
+                cloud_distype.append(dist)
+                cloud_opatype.append(opa)
 
 
             cloud_tau0_all = np.empty(nclouds)

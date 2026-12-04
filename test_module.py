@@ -140,6 +140,17 @@ def lnlike(theta,re_params):
                 params_instance.Tbottom, args_instance.coarsePress, press, intemp):
             return -np.inf
 
+    if (re_params.samplemode.lower() == 'multinest' and proftype == 7
+            and not re_params.dictionary['pt'].get('inversion', False)):
+        # Non-inversion: the cube transform orders T1 < T2 < T3 < Tconnect,
+        # but the spline between nodes can still turn over. Require T(P) to
+        # increase with P, as in the MCMC non-inversion prior.
+        intemp = np.array([getattr(params_instance, key)
+                           for key in re_params.dictionary['pt']['params']])
+        T = TPmod.set_prof(proftype, args_instance.coarsePress, press, intemp)
+        if np.any(np.diff(T) < 0.0):
+            return -np.inf
+
     # ---- Generate the forward model spectrum ----
     # for MCMC runs we don't want diagnostics
     gnostics = 0
