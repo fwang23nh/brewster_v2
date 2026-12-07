@@ -2424,8 +2424,10 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
     - The function reads pickled opacity files. Each file must contain a tuple:
       (rawwavenum, inpress, inlinetemps, inlinelist)
     - The linelist is interpolated in log10 space for both pressure and opacity.
-    - HDF5 input follows the Cthulhu convention: log(sigma) is log10(m^2/molecule).
-      It is converted to log10(cm^2/molecule) for the forward model.
+    - HDF5 input: the log(sigma) units are read from the file header (group attribute
+      'log_sigma_units' and/or the 'Units' attribute of the 'log(sigma)' dataset).
+      log10(sigma/m^2) is converted to log10(sigma/cm^2); log10(sigma/cm^2) is kept.
+      A ValueError is raised if no unit information is found.
     - The function can optionally modify gas names for alkali line updates (malk).
 
     - The function now also support HDF5 pacity files.
@@ -2564,11 +2566,47 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
                         f"expected ({logP_gas.size}, {T_gas.size}, {nu_gas.size})."
                     )
 
+                # Read the cross-section units from the file header.
+                # Unit info can be on the group ('log_sigma_units') and/or on
+                # the 'log(sigma)' dataset ('Units'). marv needs log10(sigma/cm^2).
+                found_units = []
+                if 'log_sigma_units' in g.attrs:
+                    found_units.append(g.attrs['log_sigma_units'])
+                if 'Units' in g['log(sigma)'].attrs:
+                    found_units.append(g['log(sigma)'].attrs['Units'])
+
+                unit_shift = []
+                for u in found_units:
+                    if isinstance(u, bytes):
+                        u = u.decode()
+                    u_clean = str(u).replace(' ', '').lower()
+                    if u_clean == 'log10(sigma/cm^2)':
+                        unit_shift.append(0.0)
+                    elif u_clean == 'log10(sigma/m^2)':
+                        unit_shift.append(4.0)   # m^2 -> cm^2
+                    else:
+                        raise ValueError(
+                            f"{gaslist[gas]} ({lists[gas]}): unrecognised log(sigma) units '{u}'. "
+                            f"Expected 'log10(sigma/cm^2)' or 'log10(sigma/m^2)'."
+                        )
+
+                if len(unit_shift) == 0:
+                    raise ValueError(
+                        f"{gaslist[gas]} ({lists[gas]}): no log(sigma) unit information found. "
+                        f"Add a 'log_sigma_units' attribute to group '{g.name}' or a 'Units' "
+                        f"attribute to its 'log(sigma)' dataset ('log10(sigma/cm^2)' or 'log10(sigma/m^2)')."
+                    )
+                if len(set(unit_shift)) > 1:
+                    raise ValueError(
+                        f"{gaslist[gas]} ({lists[gas]}): conflicting log(sigma) units in header: {found_units}."
+                    )
+                unit_shift = unit_shift[0]
+
                 # Interpolate in log-pressure space
                 for i in range(ntemps):
                     for j in range(r1, r2 + 1):
-                        # Convert m^2/molecule to cm^2/molecule for line_mixer.
-                        y = log_sigma[:, i, j] + 4.0
+                        # Convert to log10(cm^2/molecule) for line_mixer.
+                        y = log_sigma[:, i, j] + unit_shift
                         pfit = interp1d(
                             logP_gas, y,
                             kind='linear',
