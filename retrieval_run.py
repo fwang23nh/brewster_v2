@@ -79,6 +79,71 @@ def write_status_ball(statfile, k, result, sampler, args_instance):
         f.write(str(result.coords))
 
 
+class _ChunkRunner:
+    """Evaluate a function on a list of walkers (one MPI task per chunk)."""
+
+    def __init__(self, func):
+        self.func = func
+
+    def __call__(self, chunk):
+        return [self.func(x) for x in chunk]
+
+
+class ChunkedPool:
+    """Wraps an MPI pool so each task sent to a worker is a few walkers.
+
+    schwimmbad's MPIPool sends one walker per message and rank 0 handles
+    every send and receive itself. In the W0415 R-file run (432 walkers, 15
+    workers) the workers were busy only ~45% of the time although each
+    likelihood took 30 ms as in the benchmark, i.e. they were waiting on
+    rank 0. Sending chunks cuts the messages per iteration by the chunk size;
+    chunks small enough for several per worker keep the load balanced.
+
+    chunk: walkers per task; 1 (default for now, = one walker per task as
+    without the wrapper); 0 = automatic, about 6 tasks per worker per map.
+    $BREWSTER_POOL_CHUNK overrides it. (Default to be chosen from
+    benchmarks/gpu_w0415_pool_slurm.sh.) Every $BREWSTER_POOL_STATS map calls
+    (default 2000; 0 = off) rank 0 prints the mean wall time of a map call.
+    """
+
+    def __init__(self, pool, chunk=None):
+        self.pool = pool
+        env = os.environ.get("BREWSTER_POOL_CHUNK", "")
+        self.chunk = int(env) if env.strip() else int(1 if chunk is None else chunk)
+        self.nworkers = max(1, int(getattr(pool, "size", 1) or 1))
+        self.stats_every = int(os.environ.get("BREWSTER_POOL_STATS", "2000") or 0)
+        self._n = 0
+        self._t = 0.0
+
+    def chunk_size(self, ntasks):
+        if self.chunk > 0:
+            return self.chunk
+        return max(1, int(np.ceil(ntasks / (6.0 * self.nworkers))))
+
+    def map(self, func, iterable):
+        tasks = list(iterable)
+        t0 = time.perf_counter()
+        k = self.chunk_size(len(tasks))
+        if k == 1:
+            out = list(self.pool.map(func, tasks))
+        else:
+            chunks = [tasks[i:i + k] for i in range(0, len(tasks), k)]
+            out = [r for res in self.pool.map(_ChunkRunner(func), chunks) for r in res]
+        self._n += 1
+        self._t += time.perf_counter() - t0
+        if self.stats_every > 0 and self._n % self.stats_every == 0:
+            print(f"[pool stats] {self._n} map calls, mean {1e3 * self._t / self._n:.0f} ms "
+                  f"per call ({len(tasks)} walkers in tasks of {k}, "
+                  f"{self.nworkers} workers)", flush=True)
+        return out
+
+    def close(self):
+        return self.pool.close()
+
+    def is_master(self):
+        return self.pool.is_master()
+
+
 def run_sampler(sampler, p0, niter, io_config_instance, args_instance):
     """Run emcee for niter iterations, writing the progress files (runtimes,
     status ball) at progress_report_due() iterations and the chain snapshot
@@ -266,7 +331,7 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
             pool.wait()
             sys.exit()
 
-        sampler = emcee.EnsembleSampler(model_config_instance.nwalkers, model_config_instance.ndim,test_module.lnprob_shared,pool=pool)
+        sampler = emcee.EnsembleSampler(model_config_instance.nwalkers, model_config_instance.ndim,test_module.lnprob_shared,pool=ChunkedPool(pool))
         # '''
         # run the sampler
         print("running the sampler")

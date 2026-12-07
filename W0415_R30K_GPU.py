@@ -140,7 +140,7 @@ def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
     model.xpath = xpath
     model.do_bff = 0
     model.allow_inversion = True      # T-P type 7: inversions allowed, as in V1
-    model.niter = 30000
+    model.niter = int(os.environ.get("W0415_NITER", "30000"))   # short test runs
     model.update_dictionary()
 
     io = utils.IOConfig()
