@@ -41,8 +41,8 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
     Main driver routine for running a Brewster atmospheric retrieval.
 
     This function sets up shared-memory MPI infrastructure, loads opacities
-    and cloud data, initializes samplers, and runs either an MCMC (emcee)
-    or MultiNest retrieval depending on `re_params.samplemode`.
+    and cloud data, initializes samplers, and runs an MCMC (emcee),
+    MultiNest or nautilus retrieval depending on `re_params.samplemode`.
 
     Parameters
     ----------
@@ -62,6 +62,7 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
     - Supports two sampling modes:
         * 'mcmc'     → emcee EnsembleSampler with MPIPool
         * 'multinest' → PyMultiNest nested sampling
+        * 'nautilus' → nautilus nested sampling with MPIPool, same unit-cube priors as MultiNest
     - Writes periodic snapshots and diagnostics during MCMC runs.
     """
 
@@ -336,3 +337,79 @@ def brewster_reterieval_run(re_params,model_config_instance,io_config_instance):
         print('parameter values:')
         for col in samples.T:
             print('%.3f +- %.3f' % (col.mean(), col.std()))
+
+
+    # ------------------------------------------------------------------
+    # NAUTILUS MODE
+    # ------------------------------------------------------------------
+    if re_params.samplemode=='nautilus':
+        # Imported here so MCMC/MultiNest runs do not need nautilus installed.
+        from nautilus import Sampler
+
+        model_config_instance.ndim=len(all_params)
+
+        # Same unit-cube prior transform as MultiNest (Multinest_prior specs).
+        # It runs on the master only; the PT/prior terms that MultiNest puts in
+        # the likelihood (ptype 1 smoothing, ptype 4/7 checks) stay in lnlike.
+        def nautilus_prior(cube):
+            Priors_instance = Priors.Priors(cube, re_params, args_instance)
+            return Priors_instance.priors
+
+        # schwimmbad MPIPool, as for emcee: every rank has run the driver
+        # script and holds the shared-memory opacities, so the workers can
+        # evaluate lnlike. (mpi4py.futures.MPIPoolExecutor workers would not.)
+        pool = MPIPool()
+        if not pool.is_master():
+            pool.wait()
+            sys.exit()
+
+        # Checkpoint file; resuming reuses it, so keep one file per run setup.
+        checkpoint = io_config_instance.outdir+io_config_instance.runname+'_nautilus.h5'
+
+        sampler = Sampler(nautilus_prior, test_module.lnlike,
+                          n_dim=model_config_instance.ndim,
+                          n_live=model_config_instance.n_live,
+                          n_networks=model_config_instance.n_networks,
+                          n_batch=model_config_instance.n_batch,
+                          # keyword, not likelihood_args: nautilus puts positional
+                          # args before theta, which would give lnlike(re_params, theta)
+                          likelihood_kwargs={'re_params': re_params},
+                          pool=pool,
+                          filepath=checkpoint,
+                          resume=model_config_instance.resume)
+
+        print("running nautilus with %d workers, n_batch = %d" % (pool.size, sampler.n_batch))
+        sampler.run(f_live=model_config_instance.f_live,
+                    n_eff=model_config_instance.n_eff,
+                    discard_exploration=model_config_instance.discard_exploration,
+                    verbose=model_config_instance.verbose)
+
+        pool.close()
+
+        # Weighted posterior (physical parameters), plus an equal-weight draw
+        # for quick looks. Use the weighted samples for final numbers.
+        points, log_w, log_l = sampler.posterior()
+        points_eq, _, log_l_eq = sampler.posterior(equal_weight=True)
+
+        output = {'param_names': all_params,
+                  'points': points,
+                  'log_w': log_w,
+                  'log_l': log_l,
+                  'points_equal_weight': points_eq,
+                  'log_l_equal_weight': log_l_eq,
+                  'log_z': sampler.log_z,
+                  'n_eff': sampler.n_eff,
+                  'n_like': sampler.n_like}
+        pickle.dump(output, open(io_config_instance.outdir+io_config_instance.runname+'_nautilus_posterior.pic', 'wb'))
+
+        weights = np.exp(log_w - np.max(log_w))
+        weights = weights / np.sum(weights)
+        print()
+        print('log evidence: %.2f' % sampler.log_z)
+        print('effective sample size: %.0f, likelihood calls: %d' % (sampler.n_eff, sampler.n_like))
+        print()
+        print('parameter values (weighted mean +- std):')
+        for i in range(len(all_params)):
+            mean = np.sum(weights * points[:, i])
+            std = np.sqrt(np.sum(weights * (points[:, i] - mean)**2))
+            print('%s: %.3f +- %.3f' % (all_params[i], mean, std))

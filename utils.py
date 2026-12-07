@@ -132,7 +132,7 @@ class ModelConfig:
     Parameters
     ----------
     samplemode: str
-        The samplemode to use for parameter generation ('mcmc' or 'pymultinest')
+        The samplemode to use for parameter generation ('mcmc', 'multinest' or 'nautilus')
     use_disort : int, optional
         Use DISORT flag (default: 0)
     gas_parameter_sharing : dict, optional
@@ -229,6 +229,15 @@ class ModelConfig:
         self.init_MPI = False
         self.dump_callback = None
 
+        # Default nautilus parameters (nautilus-sampler docs). resume and
+        # verbose above are shared with nautilus.
+        self.n_live = 2000
+        self.n_batch = None  # None: smallest multiple of the MPI worker count >= 100
+        self.n_networks = 4
+        self.f_live = 0.01
+        self.n_eff = 10000
+        self.discard_exploration = True  # needed for unbiased posterior and evidence
+
         self.dictionary_normal = self.model_normal_dic_gen()
         self.dictionary_sampling = self.model_sampling_dic_gen()
 
@@ -299,8 +308,20 @@ class ModelConfig:
                 'init_MPI': self.init_MPI,
                 'dump_callback': self.dump_callback
             }
+        elif self.samplemode.lower() == 'nautilus':
+            return {
+                'ndim': self.ndim,
+                'n_live': self.n_live,
+                'n_batch': self.n_batch,
+                'n_networks': self.n_networks,
+                'f_live': self.f_live,
+                'n_eff': self.n_eff,
+                'discard_exploration': self.discard_exploration,
+                'resume': self.resume,
+                'verbose': self.verbose
+            }
         else:
-            raise ValueError("Unsupported samplemode. Please choose 'mcmc' or 'multinest'.")
+            raise ValueError("Unsupported samplemode. Please choose 'mcmc', 'multinest' or 'nautilus'.")
 
     def update_dictionary(self):
         """Update the model configuration dictionary with the current attributes."""
@@ -365,6 +386,19 @@ class ModelConfig:
                 f"- max_iter: {self.max_iter}\n"
                 f"- init_MPI: {self.init_MPI}\n"
                 f"- dump_callback: {self.dump_callback}\n"
+            )
+        elif self.samplemode.lower() == 'nautilus':
+            samplemode_info = (
+                f"nautilus: \n----------------------\n"
+                f"- ndim: {self.ndim} \n"
+                f"- n_live: {self.n_live}\n"
+                f"- n_batch: {self.n_batch}\n"
+                f"- n_networks: {self.n_networks}\n"
+                f"- f_live: {self.f_live}\n"
+                f"- n_eff: {self.n_eff}\n"
+                f"- discard_exploration: {self.discard_exploration}\n"
+                f"- resume: {self.resume}\n"
+                f"- verbose: {self.verbose}\n"
             )
         return base_info + samplemode_info
 
@@ -1256,7 +1290,7 @@ class Retrieval_params:
                         'Multinest_prior':None
                         }
                 
-        elif self.samplemode.lower() == 'multinest':
+        elif self.samplemode.lower() in ('multinest', 'nautilus'):
             dictionary['params'] = {
                     'M': {
                         'initialization': None,
@@ -1305,7 +1339,7 @@ class Retrieval_params:
                                 'Multinest_prior':['uniform',0.5,2]
                             }
         else:
-            raise ValueError("Unsupported samplemode. Please choose 'mcmc' or 'multinest'.")
+            raise ValueError("Unsupported samplemode. Please choose 'mcmc', 'multinest' or 'nautilus'.")
             
         # Remove 'scale1' and 'scale2' if fwhm condition is not met
 
@@ -2506,7 +2540,9 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
                 for j in range (r1,r2+1):
                     pfit = interp1d(np.log10(inpress),np.log10(inlinelist[:,i,j]))
                     linelist[gas,:,i,(j-r1)] = np.asfortranarray(pfit(np.log10(press)))
-        linelist[np.isnan(linelist)] = -50.0
+        # Zero cross sections (e.g. truncated line wings in 12co_xsecs_R30K.pic)
+        # give log10 = -inf; floor them like NaNs.
+        linelist[np.isnan(linelist) | np.isneginf(linelist)] = -50.0
 
 
     elif gasdata[0][3].endswith(".hdf5"):

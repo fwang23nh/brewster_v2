@@ -131,7 +131,7 @@ def lnlike(theta,re_params):
     do_scales=args_instance.do_scales
     do_conv=args_instance.do_conv
 
-    if re_params.samplemode.lower() == 'multinest' and proftype == 4:
+    if re_params.samplemode.lower() in ('multinest', 'nautilus') and proftype == 4:
         # The cube transform handles independent priors; the temperature
         # constraint couples the gradients and must reject in the likelihood.
         intemp = np.array([getattr(params_instance, key)
@@ -140,7 +140,7 @@ def lnlike(theta,re_params):
                 params_instance.Tbottom, args_instance.coarsePress, press, intemp):
             return -np.inf
 
-    if (re_params.samplemode.lower() == 'multinest' and proftype == 7
+    if (re_params.samplemode.lower() in ('multinest', 'nautilus') and proftype == 7
             and not re_params.dictionary['pt'].get('inversion', False)):
         # Non-inversion: the cube transform orders T1 < T2 < T3 < Tconnect,
         # but the spline between nodes can still turn over. Require T(P) to
@@ -196,9 +196,10 @@ def lnlike(theta,re_params):
         lnLik = -np.inf
 
 
-    # ---- Additional smoothing / prior terms for MultiNest temperature profiles ----
+    # ---- Additional smoothing / prior terms for nested-sampling temperature profiles ----
+    # (MultiNest and nautilus share the unit-cube prior, so these terms go here)
     samplemode=re_params.samplemode.lower()
-    if samplemode=="multinest":
+    if samplemode in ("multinest", "nautilus"):
         if proftype==1 or proftype==77:
             intemp_keys = list(re_params.dictionary['pt']['params'].keys())
             intemp = np.array([getattr(params_instance, key) for key in intemp_keys])
@@ -314,7 +315,7 @@ def modelspec(theta,re_params,args_instance,gnostics):
         invmr = cfit(co)
 
     # ---- Radius, gravity, and distance scaling ----
-    if re_params.samplemode=='multinest':
+    if re_params.samplemode in ('multinest', 'nautilus'):
         M= params_instance.M
         R= params_instance.R* 69911e3
         GM = (6.67E-11 * M*1.898e27)
