@@ -114,6 +114,8 @@ class ChunkedPool:
         self.stats_every = int(os.environ.get("BREWSTER_POOL_STATS", "2000") or 0)
         self._n = 0
         self._t = 0.0
+        self._iv = []                 # (map wall time, time since the previous map ended)
+        self._end = None
 
     def chunk_size(self, ntasks):
         if self.chunk > 0:
@@ -123,18 +125,26 @@ class ChunkedPool:
     def map(self, func, iterable):
         tasks = list(iterable)
         t0 = time.perf_counter()
+        between = 0.0 if self._end is None else t0 - self._end
         k = self.chunk_size(len(tasks))
         if k == 1:
             out = list(self.pool.map(func, tasks))
         else:
             chunks = [tasks[i:i + k] for i in range(0, len(tasks), k)]
             out = [r for res in self.pool.map(_ChunkRunner(func), chunks) for r in res]
+        self._end = time.perf_counter()
         self._n += 1
-        self._t += time.perf_counter() - t0
+        self._t += self._end - t0
+        self._iv.append((self._end - t0, between))
         if self.stats_every > 0 and self._n % self.stats_every == 0:
+            m = np.array(self._iv) * 1e3
             print(f"[pool stats] {self._n} map calls, mean {1e3 * self._t / self._n:.0f} ms "
                   f"per call ({len(tasks)} walkers in tasks of {k}, "
-                  f"{self.nworkers} workers)", flush=True)
+                  f"{self.nworkers} workers) | last {len(m)}: map mean {m[:, 0].mean():.0f} / "
+                  f"median {np.median(m[:, 0]):.0f} / max {m[:, 0].max():.0f} ms, rank 0 "
+                  f"between maps mean {m[:, 1].mean():.1f} / max {m[:, 1].max():.0f} ms",
+                  flush=True)
+            self._iv = []
         return out
 
     def close(self):

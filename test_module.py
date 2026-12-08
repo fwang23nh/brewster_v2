@@ -78,16 +78,24 @@ def _call_stats(dt):
     global _STATS
     if _STATS is None:
         every = int(os.environ.get("BREWSTER_CALL_STATS", "20000") or 0)
-        _STATS = dict(every=every, n=0, n_ok=0, t_ok=0.0, t_rej=0.0, t_start=time.perf_counter())
+        now = time.perf_counter()
+        _STATS = dict(every=every, n=0, n_ok=0, t_ok=0.0, t_rej=0.0, t_start=now,
+                      t_last=now, gap=0.0, end_prev=None, ok_times=[], rej_times=[])
     st = _STATS
     if st["every"] <= 0:
         return
+    end = time.perf_counter()
+    if st["end_prev"] is not None:
+        st["gap"] += max(0.0, end - dt - st["end_prev"])  # waiting between calls
+    st["end_prev"] = end
     st["n"] += 1
     if _LAST_PRIOR_OK:
         st["n_ok"] += 1
         st["t_ok"] += dt
+        st["ok_times"].append(dt)
     else:
         st["t_rej"] += dt
+        st["rej_times"].append(dt)
     if st["n"] % st["every"] == 0:
         try:
             from mpi4py import MPI
@@ -95,12 +103,25 @@ def _call_stats(dt):
         except Exception:
             rank = 0
         n, n_ok = st["n"], st["n_ok"]
-        wall = time.perf_counter() - st["t_start"]
+        wall = end - st["t_start"]
         busy = st["t_ok"] + st["t_rej"]
+        # the last `every` calls only
+        ok = np.array(st["ok_times"]) * 1e3
+        rej = np.array(st["rej_times"]) * 1e3
+        span = end - st["t_last"]
+        work = (ok.sum() + rej.sum()) / 1e3
+        ok_txt = (f"likelihood mean {ok.mean():.1f} / median {np.median(ok):.1f} / "
+                  f"99% {np.percentile(ok, 99):.0f} / max {ok.max():.0f} ms"
+                  if ok.size else "no likelihoods")
+        rej_txt = f"rejection mean {rej.mean():.2f} ms" if rej.size else "no rejections"
         print(f"[call stats] rank {rank}: {n} calls, {n_ok / n:.0%} passed the prior, "
               f"{1e3 * st['t_ok'] / max(n_ok, 1):.1f} ms per likelihood, "
               f"{1e3 * st['t_rej'] / max(n - n_ok, 1):.2f} ms per prior rejection, "
-              f"busy {busy / wall:.0%} of {wall / 3600:.2f} h", flush=True)
+              f"busy {busy / wall:.0%} of {wall / 3600:.2f} h | last {st['every']}: "
+              f"{ok.size / st['every']:.0%} passed, {ok_txt}, {rej_txt}, "
+              f"busy {work / span:.0%}, waiting between calls {st['gap'] / span:.0%} "
+              f"of {span:.0f} s", flush=True)
+        st.update(t_last=end, gap=0.0, ok_times=[], rej_times=[])
 
 
 def lnprob(theta,re_params):

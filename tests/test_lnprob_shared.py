@@ -21,7 +21,7 @@ def test_uses_settings_re_params_and_counts(monkeypatch, capsys):
     assert out == [-1.0, -np.inf, -1.0, -1.0]
     assert seen == ["RP"] * 4
     line = capsys.readouterr().out
-    assert "4 calls, 75% passed the prior" in line
+    assert "4 calls, 75% passed the prior" in line and "last 4: 75% passed" in line
 
 
 def test_retrieval_run_does_not_send_re_params():

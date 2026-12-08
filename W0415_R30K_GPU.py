@@ -141,6 +141,8 @@ def setup(xpath="/beegfs/car/bb/Linelists/", cloudpath="../Clouds/",
     model.do_bff = 0
     model.allow_inversion = True      # T-P type 7: inversions allowed, as in V1
     model.niter = int(os.environ.get("W0415_NITER", "30000"))   # short test runs
+    # $W0415_FRESH=1: start from the walker positions in <runname>_last_nc.pic
+    model.fresh = int(os.environ.get("W0415_FRESH", "0"))
     model.update_dictionary()
 
     io = utils.IOConfig()
