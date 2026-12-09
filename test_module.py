@@ -67,8 +67,20 @@ def lnprob_shared(theta):
     """
     t0 = time.perf_counter()
     out = lnprob(theta, settings.re_params)
-    _call_stats(time.perf_counter() - t0)
+    dt = time.perf_counter() - t0
+    _call_stats(dt)
+    if dt > _SLOW_CALL_S and _SLOW_REPORTS[0] < 50:
+        # rare calls much slower than the rest hold up every rank (emcee
+        # waits for the slowest walker of each half-step): say which
+        _SLOW_REPORTS[0] += 1
+        print(f"[slow call] {1e3 * dt:.0f} ms, prior {'passed' if _LAST_PRIOR_OK else 'failed'}, "
+              f"lnprob {out:.6g}, theta {np.array2string(np.asarray(theta), precision=6, max_line_width=10**6)}",
+              flush=True)
     return out
+
+
+_SLOW_CALL_S = float(os.environ.get("BREWSTER_SLOW_CALL", "0.5") or 1e30)
+_SLOW_REPORTS = [0]
 
 
 _STATS = None

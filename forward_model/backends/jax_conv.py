@@ -59,6 +59,24 @@ def _window_average(flux, wl, plan, center, R, scale, lo, hi, W, pixel):
     return out, total
 
 
+_FULL_BLOCK = 128      # points per whole-grid fallback kernel call
+
+
+@partial(jax.jit, static_argnames=("pixel",))
+def _full_average(flux, wl, center, sigma, lo, hi, pixel):
+    """specops._lsf_average over the whole model grid for a block of points."""
+    x = wl[None, :]
+    if pixel:
+        l, h = lo[:, None], hi[:, None]
+        u = (x - l) / sigma[:, None]
+        v = (x - h) / sigma[:, None]
+        w = jnp.where(x < 0.5 * (l + h), ndtr(u) - ndtr(v), ndtr(-v) - ndtr(-u))
+    else:
+        w = jnp.exp(-((x - center[:, None]) ** 2) / (2 * sigma[:, None] ** 2))
+    total = jnp.sum(w, axis=1)
+    return jnp.sum(flux[None, :] * (w / total[:, None]), axis=1)
+
+
 def _same(a, b):
     return b is not None and a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a, b)
 
@@ -165,6 +183,19 @@ def conv_non_uniform_R(model_flux, model_wl, R, obs_wl, device=None, edges=None,
         good = (peak_flux + np.abs(flux)) * omitted <= 1e-12 * np.abs(flux) * total
         out[idx[good]] = flux[good]
         fallback.append(idx[~good])
-    for i in np.concatenate(fallback):
-        out[i], _ = specops._lsf_average(model_flux, model_wl, i, obs_wl[i], sigmas[i], edges)
+    fb = np.concatenate(fallback).astype(int)
+    if fb.size:
+        # Whole-grid averages, on the device in fixed-size blocks. These are
+        # rare (windows past the grid edge, or a model whose flux here is
+        # ~1e-8 of its peak, where the +-10 sigma tail check fails), but one
+        # such proposal used to take ~1-2 s on the host and hold up every
+        # rank (W0415 R-file run).
+        f_dev = jax.device_put(np.asarray(model_flux, dtype=np.float64), cache.device)
+        for start in range(0, fb.size, _FULL_BLOCK):
+            idx = fb[start:start + _FULL_BLOCK]
+            pad = np.concatenate([idx, np.full(_FULL_BLOCK - idx.size, idx[0])])
+            args = [np.asarray(a[pad], dtype=np.float64)
+                    for a in (obs_wl, sigmas, cache.lo, cache.hi)]
+            vals = jax.device_get(_full_average(f_dev, cache.wl_dev, *args, cache.pixel))
+            out[idx] = vals[:idx.size]
     return out

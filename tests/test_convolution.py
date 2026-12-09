@@ -97,3 +97,20 @@ def test_resolution_scale_matches_and_keeps_shapes(pixel):
                 specops.conv_non_uniform_R(fl, w, R, obs, edges=edges, scale=s), ref, rtol=1e-14)
     assert jax_conv._window_average._cache_size() <= 2
     assert len(jax_conv._caches) == 1                  # cached per region, not per scale
+
+
+@pytest.mark.parametrize("pixel", [False, True])
+def test_whole_grid_fallback_on_device(pixel):
+    """A model whose flux in the observed region is ~1e-9 of its peak fails
+    the +-10 sigma tail check at every point; the whole-grid averages (now
+    on the device, in blocks) must still match specops."""
+    import specops
+    from forward_model.backends import jax_conv
+    wl = np.exp(np.linspace(np.log(2.85), np.log(5.17), 17866))
+    fl = np.where(wl < 3.75, 1e-9, 1.0) * (1 + 0.1 * np.sin(wl * 300))
+    obs = np.linspace(2.9, 3.68, 300)                 # 300 points: 3 blocks
+    R = np.full(obs.size, 3000.0)
+    edges = specops.pixel_edges(obs) if pixel else None
+    out = jax_conv.conv_non_uniform_R(fl, wl, R, obs, edges=edges, scale=1.1)
+    ref = specops.conv_non_uniform_R(fl, wl, R, obs, edges=edges, scale=1.1)
+    np.testing.assert_allclose(out, ref, rtol=1e-12)
