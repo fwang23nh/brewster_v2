@@ -141,6 +141,10 @@ def conv_non_uniform_R(model_flux, model_wl, R, obs_wl, device=None, edges=None,
     scale = float(scale)
     if edges is not None:
         edges = (np.asarray(edges[0], dtype=float), np.asarray(edges[1], dtype=float))
+    if model_flux.size and np.isnan(model_flux).any():
+        # all NaN, as specops (see there); used to take ~2 s on the host and
+        # hold up every rank (W0415 R-file run: proposals with very cold layers)
+        return np.full(obs_wl.shape, np.nan)
     regular = (model_wl.ndim == 1 and model_wl.size and model_flux.shape == model_wl.shape
                and obs_wl.ndim == 1 and obs_wl.size
                and np.issubdtype(obs_wl.dtype, np.floating)

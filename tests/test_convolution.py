@@ -114,3 +114,27 @@ def test_whole_grid_fallback_on_device(pixel):
     out = jax_conv.conv_non_uniform_R(fl, wl, R, obs, edges=edges, scale=1.1)
     ref = specops.conv_non_uniform_R(fl, wl, R, obs, edges=edges, scale=1.1)
     np.testing.assert_allclose(out, ref, rtol=1e-12)
+
+
+@pytest.mark.parametrize("pixel", [False, True])
+def test_nan_model_returns_nan_quickly(pixel):
+    """A NaN anywhere in the model gives NaN at every point (as the old
+    whole-grid averages did), without the ~2 s of host work."""
+    import time
+    import specops
+    from forward_model.backends import jax_conv
+    wl = np.exp(np.linspace(np.log(2.85), np.log(5.17), 17866))
+    fl = 1 + 0.1 * np.sin(wl * 300)
+    fl[5000] = np.nan
+    obs = np.linspace(2.9, 5.1, 3000)
+    R = np.full(obs.size, 3000.0)
+    edges = specops.pixel_edges(obs) if pixel else None
+    # the old behaviour, computed point by point
+    old = np.array([specops._lsf_average(fl, wl, i, obs[i], obs[i] / R[i] / 2.355, edges)[0]
+                    for i in range(0, obs.size, 300)])
+    assert np.all(np.isnan(old))
+    t = time.perf_counter()
+    a = specops.conv_non_uniform_R(fl, wl, R, obs, edges=edges)
+    b = jax_conv.conv_non_uniform_R(fl, wl, R, obs, edges=edges)
+    assert time.perf_counter() - t < 0.5
+    assert np.all(np.isnan(a)) and np.all(np.isnan(b))
