@@ -99,25 +99,44 @@ def layers(press32, temp, logg, logvmr, molmass, gasnames, bff, do_bff):
         if n in ("ch4", "12C1H4"):
             ch4index = i
 
+    bulk_from_table = do_bff == 1 and np.shape(bff)[0] >= 5
     if do_bff == 1:
         bff = np.asarray(bff, dtype=f64)
         fe, fH, fHmin = (np.power(10.0, bff[k]) for k in range(3))
     else:
         fe = fH = fHmin = np.zeros(nl)
 
-    # H2/He split: allelse, fboth and fratio are single precision in Fortran
     fH2 = np.empty(nl)
     fHe = np.empty(nl)
     mu = np.empty(nl)
+    if bulk_from_table:
+        # e-, H, H-, H2, He from the table, scaled together to fill what the
+        # trace gases leave (main_mod; zero if the trace gases reach 1)
+        fe, fH, fHmin = fe.copy(), fH.copy(), fHmin.copy()
+        tH2, tHe = np.power(10.0, bff[3]), np.power(10.0, bff[4])
+        for l in range(nl):
+            trace = 0.0
+            for g in range(ngas):
+                trace += vmr[g, l]
+            remain = 1.0 - trace
+            bulk = fe[l] + fH[l] + fHmin[l] + tH2[l] + tHe[l]
+            scale = remain / bulk if (remain > 0.0 and bulk > 0.0) else 0.0
+            fe[l] *= scale
+            fH[l] *= scale
+            fHmin[l] *= scale
+            fH2[l] = scale * tH2[l]
+            fHe[l] = scale * tHe[l]
     fratio = F(0.84)
     for l in range(nl):
         s = 0.0
         for g in range(ngas):
             s += vmr[g, l]
-        allelse = F(s + fe[l] + fH[l] + fHmin[l])
-        fboth = F(1.0) - allelse
-        fH2[l] = f64(fratio * fboth)
-        fHe[l] = f64((F(1.0) - fratio) * fboth)
+        if not bulk_from_table:
+            # H2/He split: allelse, fboth and fratio are single precision in Fortran
+            allelse = F(s + fe[l] + fH[l] + fHmin[l])
+            fboth = F(1.0) - allelse
+            fH2[l] = f64(fratio * fboth)
+            fHe[l] = f64((F(1.0) - fratio) * fboth)
         m = 0.0
         for g in range(ngas):
             m += vmr[g, l] * molmass[g]

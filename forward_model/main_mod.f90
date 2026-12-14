@@ -67,6 +67,8 @@ contains
     integer :: ch4index,ipatch,icloud,ilayer,iwave,igas,nw1,nw2,use_disort
     integer :: do_bff,gnostics
     real:: totcover, fboth, fratio, tstart,tfinish, opstart,opfinish,allelse
+    double precision :: trace, remain, bulk, fscale
+    logical :: bulk_from_table
     real:: linstart, linfinish,distart, difinish,cloudstart,cloudfinish
     real:: bfstart,bffinish
     
@@ -112,10 +114,20 @@ contains
 
     end do
 
+    ! With do_bff = 1 and a 5-row bff (log10 fractions of e-, H, H-, H2, He
+    ! from the chemical equilibrium table), the H2 and He fractions come from
+    ! the table too, and all five are scaled to fill what the trace gases
+    ! leave (below). With 3 rows (older set-ups), H2/He are split 0.84:0.16
+    ! from 1 - (trace + e- + H + H-), as before.
+    bulk_from_table = (do_bff .eq. 1) .and. (size(bff,1) .ge. 5)
     if (do_bff .eq. 1) then
        patch(1)%atm%fe = 10.**bff(1,:)
        patch(1)%atm%fH = 10.**bff(2,:)
        patch(1)%atm%fHmin = 10.**bff(3,:)
+       if (bulk_from_table) then
+          patch(1)%atm%fH2 = 10.**bff(4,:)
+          patch(1)%atm%fHe = 10.**bff(5,:)
+       end if
     else
        patch(1)%atm%fe = 0.
        patch(1)%atm%fH = 0.
@@ -134,17 +146,42 @@ contains
     ! now H2 and He fractions and mu for each layer
     do ilayer = 1, nlayers
 
-       allelse = sum(patch(1)%atm(ilayer)%gas%VMR) + patch(1)%atm(ilayer)%fe &
-            + patch(1)%atm(ilayer)%fH + patch(1)%atm(ilayer)%fHmin
-       !write(*,*) allelse
-       fboth = 1.0 - allelse
-       
-       ! hardcoded H/He ratio
-       ! from solar abundance of 91.2 by number H, 8.7 by number He
-       fratio = 0.84
-       patch(1)%atm(ilayer)%fH2 = fratio * fboth
-       patch(1)%atm(ilayer)%fHe = (1.0  - fratio) * fboth
-       
+       if (bulk_from_table) then
+          ! scale e-, H, H-, H2 and He together so that they fill what the
+          ! trace gases leave: the fractions sum to 1 and mu stays positive.
+          ! (If the trace gases alone reach 1 the five are set to zero; the
+          ! caller flags such a model as invalid.)
+          trace = 0d0
+          do igas = 1, ngas
+             trace = trace + patch(1)%atm(ilayer)%gas(igas)%VMR
+          end do
+          remain = 1d0 - trace
+          bulk = patch(1)%atm(ilayer)%fe + patch(1)%atm(ilayer)%fH &
+               + patch(1)%atm(ilayer)%fHmin + patch(1)%atm(ilayer)%fH2 &
+               + patch(1)%atm(ilayer)%fHe
+          if (remain .gt. 0d0 .and. bulk .gt. 0d0) then
+             fscale = remain / bulk
+          else
+             fscale = 0d0
+          end if
+          patch(1)%atm(ilayer)%fe = fscale * patch(1)%atm(ilayer)%fe
+          patch(1)%atm(ilayer)%fH = fscale * patch(1)%atm(ilayer)%fH
+          patch(1)%atm(ilayer)%fHmin = fscale * patch(1)%atm(ilayer)%fHmin
+          patch(1)%atm(ilayer)%fH2 = fscale * patch(1)%atm(ilayer)%fH2
+          patch(1)%atm(ilayer)%fHe = fscale * patch(1)%atm(ilayer)%fHe
+       else
+          allelse = sum(patch(1)%atm(ilayer)%gas%VMR) + patch(1)%atm(ilayer)%fe &
+               + patch(1)%atm(ilayer)%fH + patch(1)%atm(ilayer)%fHmin
+          !write(*,*) allelse
+          fboth = 1.0 - allelse
+
+          ! hardcoded H/He ratio
+          ! from solar abundance of 91.2 by number H, 8.7 by number He
+          fratio = 0.84
+          patch(1)%atm(ilayer)%fH2 = fratio * fboth
+          patch(1)%atm(ilayer)%fHe = (1.0  - fratio) * fboth
+       end if
+
        patch(1)%atm(ilayer)%mu = (patch(1)%atm(ilayer)%fH2 * XH2) + &
             (patch(1)%atm(ilayer)%fHe * XHe) + &
             (patch(1)%atm(ilayer)%fH * XH) + &

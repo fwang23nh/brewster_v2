@@ -2859,6 +2859,22 @@ def get_k_opacities(gaslist,w1,w2,press,xpath='../K_tables',xlist='gaslist_ck.da
 
 
 
+# Species the forward model takes from the chemical equilibrium table when
+# do_bff = 1: e-, H and H- (bound-free/free-free opacity) and H2 and He (the
+# bulk gas). Together they fill what the retrieved gases leave (main_mod).
+BFF_SPECIES = ('e-', 'H', 'H-', 'H2', 'He')
+
+
+def bff_species_indices(gasnames):
+    """Indices of BFF_SPECIES in a chemical equilibrium table's gas names."""
+    names = [str(g) for g in gasnames]
+    missing = [sp for sp in BFF_SPECIES if sp not in names]
+    if missing:
+        raise ValueError(f"chemical equilibrium table has no {missing} "
+                         f"(gases: {names[:12]}...)")
+    return [names.index(sp) for sp in BFF_SPECIES]
+
+
 def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
     """
     Sort and interpolate chemical equilibrium (CE) and bound-free (BFF) opacity tables.
@@ -2882,9 +2898,11 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
 
     Returns
     -------
-    bff_raw : ndarray, shape (nT, n_layers, 3)
-        BFF opacity values interpolated onto the model pressure grid.
-        The 3 channels correspond to pre-selected species (e.g., e-, H, H-).
+    bff_raw : ndarray, shape (nT, n_layers, 5)
+        log10 fractions of e-, H, H-, H2 and He (in that order) at solar
+        metallicity and C/O = 1, interpolated onto the model pressure grid.
+        With do_bff = 1 the forward model uses all five, scaled together to
+        fill what the retrieved (trace) gases leave (BFF_SPECIES).
 
     Tgrid : ndarray
         Temperature grid from the CE table.
@@ -2917,7 +2935,7 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
     ngas = len(gaslist)
 
 
-    bff_raw = np.zeros([nabtemp,nlayers,3])
+    bff_raw = np.zeros([nabtemp,nlayers,len(BFF_SPECIES)])
     gases_myP = np.zeros([nmet,nco,nabtemp,nlayers,ngas+3])
     gases = np.zeros([nmet,nco,nabtemp,nabpress,ngas+3])
 
@@ -2931,9 +2949,8 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
                 pfit = InterpolatedUnivariateSpline(Pgrid,np.log10(abunds[i1[0],i2[0],i,:,gas]),k=1)
                 ab_myP[i,:,gas] = pfit(np.log10(press))
 
-        bff_raw[:,:,0] = ab_myP[:,:,0]
-        bff_raw[:,:,1] = ab_myP[:,:,2]
-        bff_raw[:,:,2] = ab_myP[:,:,4]
+        for k, gas in enumerate(bff_species_indices(gasnames)):
+            bff_raw[:,:,k] = ab_myP[:,:,gas]
 
     else:
 
@@ -2997,7 +3014,7 @@ def sort_bff_and_CE_met(chemeq, ce_table, press, gaslist):
 
     This is the metallicity-aware counterpart to :func:`sort_bff_and_CE`.
     For free chemistry, the returned BFF array has shape
-    ``(nmet, nco, nT, nP_grid, 3)`` for e-, H, and H-. Pressure interpolation
+    ``(nmet, nco, nT, nP_grid, 5)`` for e-, H, H-, H2 and He. Pressure interpolation
     is intentionally deferred until model evaluation, after interpolation at
     the retrieved metallicity and fixed C/O.
     """
@@ -3006,16 +3023,16 @@ def sort_bff_and_CE_met(chemeq, ce_table, press, gaslist):
             chemeq, ce_table, press, gaslist)
         return bff_raw, Tgrid, None, metscale, coscale, gases_myP
 
-    metscale, coscale, Tgrid, Pgrid, _, abunds = pickle.load(
+    metscale, coscale, Tgrid, Pgrid, gasnames, abunds = pickle.load(
         open(ce_table, "rb"))
     nmet = metscale.size
     nco = coscale.size
     nabtemp = Tgrid.size
     ngas = len(gaslist)
 
-    bff_raw = np.empty((nmet, nco, nabtemp, Pgrid.size, 3))
-    ion_indices = (0, 2, 4)  # e-, H, H-
-    for output_index, gas_index in enumerate(ion_indices):
+    bff_raw = np.empty((nmet, nco, nabtemp, Pgrid.size, len(BFF_SPECIES)))
+    # e-, H, H-, H2, He
+    for output_index, gas_index in enumerate(bff_species_indices(gasnames)):
         bff_raw[..., output_index] = abunds[..., gas_index]
 
     gases_myP = np.zeros(

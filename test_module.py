@@ -519,7 +519,12 @@ def modelspec(theta,re_params,args_instance,gnostics):
 
     # ---- Gas abundance profiles ----
     ngas = len(args_instance.gaslist)
-    bff = np.zeros([3,nlayers],dtype="float64")
+    # log10 fractions of e-, H, H- (and, for free chemistry with do_bff = 1,
+    # H2 and He): see utils.BFF_SPECIES
+    nbff = 3
+    if args_instance.chemeq == 0 and args_instance.do_bff == 1:
+        nbff = np.shape(args_instance.bff_raw)[-1]
+    bff = np.zeros([nbff,nlayers],dtype="float64")
     # check if its a fixed VMR or a profile from chem equilibrium
     # VMR is log10(VMR) !!!
     if args_instance.chemeq == 1:
@@ -646,6 +651,12 @@ def modelspec(theta,re_params,args_instance,gnostics):
         cloudsig=cloudsig, bff=bff, do_bff=args_instance.do_bff,
         use_disort=args_instance.use_disort)
     result = backends.backend_for(args_instance).compute_spectrum(state, gnostics)
+    if args_instance.do_bff == 1 and bff.shape[0] >= 5:
+        # The table's e-, H, H-, H2 and He fill what the retrieved gases leave;
+        # if those alone reach 1 in a layer there is nothing left (the forward
+        # model sets the five to 0): not a valid atmosphere, so no spectrum.
+        if np.any(np.sum(np.power(10.0, logVMR), axis=0) >= 1.0):
+            result.flux = np.full_like(np.asarray(result.flux, dtype=float), np.nan)
 
     # Backends return the native ascending-wavenumber order; the spectrum is
     # reversed into ascending wavelength here (photospheres/cfunc are not).

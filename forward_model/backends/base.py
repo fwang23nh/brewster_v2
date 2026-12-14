@@ -105,8 +105,11 @@ class AtmosphereState:
         Size distribution: 2 log-normal, 1 Hansen, 0 none.
     cloudprof, cloudrad, cloudsig : (nlayers, ncloud) float64
         Per-layer cloud optical depth at 1 um, radius parameter and width.
-    bff : (3, nlayers) float64
-        log10 abundances of e-, H and H- (used when ``do_bff`` is 1).
+    bff : (3 or 5, nlayers) float64
+        log10 abundances of e-, H and H- (used when ``do_bff`` is 1), and
+        optionally H2 and He. With 5 rows the five are scaled together to
+        fill what the gases in ``logVMR`` leave; with 3, H2 and He are split
+        0.84:0.16 from 1 - (gases + e- + H + H-).
     do_bff : int
         Include H- bound-free/free-free and H2- free-free opacity.
     use_disort : int
