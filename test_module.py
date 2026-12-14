@@ -65,18 +65,66 @@ def lnprob_shared(theta):
     model) and the mean time of each kind, so a retrieval log shows where
     the time goes.
     """
+    if _SLOW_CALL_S < 1e29 and not _STEP_TIMERS:
+        _install_step_timers()
+    _STEP.clear()
     t0 = time.perf_counter()
     out = lnprob(theta, settings.re_params)
     dt = time.perf_counter() - t0
     _call_stats(dt)
     if dt > _SLOW_CALL_S and _SLOW_REPORTS[0] < 50:
         # rare calls much slower than the rest hold up every rank (emcee
-        # waits for the slowest walker of each half-step): say which
+        # waits for the slowest walker of each half-step): say which, and
+        # where the time went
         _SLOW_REPORTS[0] += 1
+        steps = ", ".join(f"{k} {1e3 * v:.0f}" for k, v in _STEP.items() if isinstance(v, float))
+        notes = ", ".join(f"{k} {v}" for k, v in _STEP.items() if not isinstance(v, float))
         print(f"[slow call] {1e3 * dt:.0f} ms, prior {'passed' if _LAST_PRIOR_OK else 'failed'}, "
-              f"lnprob {out:.6g}, theta {np.array2string(np.asarray(theta), precision=6, max_line_width=10**6)}",
+              f"lnprob {out:.6g}, steps (ms): {steps}; {notes}; "
+              f"theta {np.array2string(np.asarray(theta), precision=6, max_line_width=10**6)}",
               flush=True)
     return out
+
+
+_STEP = {}
+_STEP_TIMERS = []
+
+
+def _install_step_timers():
+    """Time the main steps of each likelihood (for the [slow call] lines)."""
+    import specops
+
+    def timed(key, fn):
+        def wrapped(*a, **k):
+            t = time.perf_counter()
+            try:
+                return fn(*a, **k)
+            finally:
+                _STEP[key] = _STEP.get(key, 0.0) + time.perf_counter() - t
+        return wrapped
+
+    global modelspec, proc_spec
+    ms = modelspec
+
+    def modelspec_checked(*a, **k):
+        out = ms(*a, **k)
+        flux = np.asarray(out[0])[1]
+        _STEP["model flux"] = (f"{int(np.isnan(flux).sum())} NaN / {int(np.isinf(flux).sum())} inf / "
+                               f"{int((flux == 0).sum())} zero of {flux.size}, "
+                               f"max {np.nanmax(np.abs(np.where(np.isinf(flux), np.nan, flux))) if np.isfinite(flux).any() else float('nan'):.3g}")
+        return out
+    modelspec = timed("modelspec", modelspec_checked)
+    proc_spec = timed("proc_spec", proc_spec)
+    rot, conv, prism = specops._rot_broad, specops._conv_R, specops.prism_non_uniform
+    specops._rot_broad = lambda ai: timed("rotation", rot(ai))
+    specops._conv_R = lambda ai: timed("R convolution", conv(ai))
+    specops.prism_non_uniform = timed("FWHM convolution", prism)
+    try:
+        fm = backends.backend_for(settings.runargs)
+        fm.compute_spectrum = timed("forward model", fm.compute_spectrum)
+    except Exception:
+        pass
+    _STEP_TIMERS.append(True)
 
 
 _SLOW_CALL_S = float(os.environ.get("BREWSTER_SLOW_CALL", "0.5") or 1e30)

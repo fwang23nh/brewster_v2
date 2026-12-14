@@ -16,6 +16,7 @@ def test_uses_settings_re_params_and_counts(monkeypatch, capsys):
     monkeypatch.setattr(test_module, "lnprob", fake_lnprob)
     monkeypatch.setattr(settings, "re_params", "RP", raising=False)
     monkeypatch.setattr(test_module, "_STATS", None)
+    monkeypatch.setattr(test_module, "_SLOW_CALL_S", 1e30)   # no step timers here
     monkeypatch.setenv("BREWSTER_CALL_STATS", "4")
     out = [test_module.lnprob_shared(np.array([x])) for x in (1, -1, 1, 1)]
     assert out == [-1.0, -np.inf, -1.0, -1.0]
