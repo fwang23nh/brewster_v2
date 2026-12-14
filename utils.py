@@ -2913,8 +2913,10 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
     coscale : ndarray
         C/O ratio scale from the CE table.
 
-    gases_myP : ndarray, shape (nmet, nco, nT, n_layers, ngas+3)
-        Interpolated abundances for requested gases and ions over the model pressure grid.
+    gases_myP : ndarray, shape (nmet, nco, nT, n_layers, 5+ngas)
+        log10 abundances over the model pressure grid (chemeq = 1): e-, H,
+        H-, H2 and He (BFF_SPECIES) first, then the requested gases. (Runargs
+        pickled before this change have 3 leading columns: e-, H, H-.)
 
     Notes
     -----
@@ -2935,9 +2937,10 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
     ngas = len(gaslist)
 
 
-    bff_raw = np.zeros([nabtemp,nlayers,len(BFF_SPECIES)])
-    gases_myP = np.zeros([nmet,nco,nabtemp,nlayers,ngas+3])
-    gases = np.zeros([nmet,nco,nabtemp,nabpress,ngas+3])
+    nlead = len(BFF_SPECIES)
+    bff_raw = np.zeros([nabtemp,nlayers,nlead])
+    gases_myP = np.zeros([nmet,nco,nabtemp,nlayers,ngas+nlead])
+    gases = np.zeros([nmet,nco,nabtemp,nabpress,ngas+nlead])
 
     if (chemeq == 0):
         # Just want the ion fractions for solar metallicity in this case
@@ -2954,10 +2957,10 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
 
     else:
 
-        # In this case we need the rows for the gases we're doing and ion fractions
-        gases[:,:,:,:,0] = abunds[:,:,:,:,0] # 'e-'
-        gases[:,:,:,:,1] = abunds[:,:,:,:,2] # 'H'
-        gases[:,:,:,:,2] = abunds[:,:,:,:,4] # 'H-'
+        # In this case we need the rows for the gases we're doing, after
+        # e-, H, H-, H2 and He (BFF_SPECIES)
+        for k, gas in enumerate(bff_species_indices(gasnames)):
+            gases[:,:,:,:,k] = abunds[:,:,:,:,gas]
         nmatch = 0
 
         if (gaslist[len(gaslist)-1] == 'h_mins'):
@@ -2965,7 +2968,7 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
             for i in range(0,ngas-1):
                 for j in range(0,nabgas):
                     if (gasnames[j].lower() == gaslist[i].lower()):
-                        gases[:,:,:,:,i+3] = abunds[:,:,:,:,j]
+                        gases[:,:,:,:,i+nlead] = abunds[:,:,:,:,j]
                         nmatch = nmatch + 1
             # print(nmatch)
             if (nmatch != ngas-1):
@@ -2976,7 +2979,7 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
 
             for i in range(0,nmet):
                 for j in range(0,nco):
-                    for k in range(0,ngas+3):
+                    for k in range(0,ngas+nlead):
                         for l in range(0,nabtemp):
                             pfit = InterpolatedUnivariateSpline(Pgrid,np.log10(gases[i,j,l,:,k]),k=1)
                             gases_myP[i,j,l,:,k] = pfit(np.log10(press))
@@ -2992,7 +2995,7 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
             for i in range(0,ngas):
                 for j in range(0,nabgas):
                     if (gasnames[j].lower() == gaslist[i].lower()):
-                        gases[:,:,:,:,i+3] = abunds[:,:,:,:,j]
+                        gases[:,:,:,:,i+nlead] = abunds[:,:,:,:,j]
                         nmatch = nmatch + 1
             if (nmatch != ngas):
                 print("you've requested a gas that isn't in the Vischer table. Please check and try again.")
@@ -3000,7 +3003,7 @@ def sort_bff_and_CE(chemeq,ce_table,press,gaslist):
 
             for i in range(0,nmet):
                 for j in range(0,nco):
-                    for k in range(0,ngas+3):
+                    for k in range(0,ngas+nlead):
                         for l in range(0,nabtemp):
                             pfit = InterpolatedUnivariateSpline(Pgrid,np.log10(gases[i,j,l,:,k]),k=1)
                             gases_myP[i,j,l,:,k] = pfit(np.log10(press))
@@ -3036,7 +3039,7 @@ def sort_bff_and_CE_met(chemeq, ce_table, press, gaslist):
         bff_raw[..., output_index] = abunds[..., gas_index]
 
     gases_myP = np.zeros(
-        (nmet, nco, nabtemp, press.size, ngas + 3))
+        (nmet, nco, nabtemp, press.size, ngas + len(BFF_SPECIES)))
     return bff_raw, Tgrid, Pgrid, metscale, coscale, gases_myP
 
 

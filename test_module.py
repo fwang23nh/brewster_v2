@@ -519,26 +519,30 @@ def modelspec(theta,re_params,args_instance,gnostics):
 
     # ---- Gas abundance profiles ----
     ngas = len(args_instance.gaslist)
-    # log10 fractions of e-, H, H- (and, for free chemistry with do_bff = 1,
-    # H2 and He): see utils.BFF_SPECIES
+    # log10 fractions of e-, H, H- and (from the current tables) H2 and He:
+    # see utils.BFF_SPECIES
     nbff = 3
     if args_instance.chemeq == 0 and args_instance.do_bff == 1:
         nbff = np.shape(args_instance.bff_raw)[-1]
+    elif args_instance.chemeq == 1:
+        # leading columns of gases_myP before the gases: 5 (e-, H, H-, H2,
+        # He), or 3 (e-, H, H-) in runargs pickled before that change
+        nbff = invmr.shape[2] - ngas
     bff = np.zeros([nbff,nlayers],dtype="float64")
     # check if its a fixed VMR or a profile from chem equilibrium
     # VMR is log10(VMR) !!!
     if args_instance.chemeq == 1:
         # Chemical equilibrium: profile already defined on T–P grid
         ng = invmr.shape[2]
-        ngas = ng - 3
+        ngas = ng - nbff
         # cubic spline in T for every layer and gas at once, evaluated at each
         # layer's temperature (was one InterpolatedUnivariateSpline per pair)
         nT = args_instance.ceTgrid.size
         at_T = interp_tools.cubic_columns(
             args_instance.ceTgrid, invmr.reshape(nT, nlayers * ng),
             np.repeat(np.asarray(temp, dtype=float), ng)).reshape(nlayers, ng)
-        bff[:, :] = at_T[:, :3].T
-        logVMR = np.ascontiguousarray(at_T[:, 3:].T, dtype='d')
+        bff[:, :] = at_T[:, :nbff].T
+        logVMR = np.ascontiguousarray(at_T[:, nbff:].T, dtype='d')
         
 
     else:

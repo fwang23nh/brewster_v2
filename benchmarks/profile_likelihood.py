@@ -109,7 +109,7 @@ def build_run(a, tmpdir):
     obspec, rfile = synthetic_observation(a.w1, a.w2, a.obs_R, a.obs_sampling, tmpdir)
     instrument = utils.Instrument(wavelength_range=[a.w1, a.w2], R_file=rfile, obspec=obspec)
     re_params = utils.Retrieval_params(
-        samplemode='mcmc', chemeq=0, gaslist=GASLIST, gastype_list=['U'] * len(GASLIST),
+        samplemode='mcmc', chemeq=getattr(a, 'chemeq', 0), gaslist=GASLIST, gastype_list=['U'] * len(GASLIST),
         do_fudge=1, ptype=2, do_clouds=1, npatches=1,
         cloud_name=['MgSiO3Cry.mieff', 'Fe2O3_WS15.mieff'], cloud_type=['slab', 'deck'],
         cloudpatch_index=[[1], [1]], particle_dis=['hansen', 'hansen'],
@@ -134,10 +134,13 @@ def build_run(a, tmpdir):
                                                 args.xpath, args.xlist, args.malk)
     settings.cloudata = args.cloudata
     all_params, _ = utils.get_all_parametres(re_params.dictionary)
-    missing = [p for p in all_params if p not in THETA]
+    values = dict(THETA)
+    if re_params.chemeq == 1:
+        values.update(mh=0.0, co=1.0)   # [M/H] and C/O replace the gas VMRs
+    missing = [p for p in all_params if p not in values]
     if missing:
         raise RuntimeError(f"no test value for parameters {missing}")
-    theta = [THETA[p] for p in all_params]
+    theta = [values[p] for p in all_params]
     return re_params, theta, args
 
 
