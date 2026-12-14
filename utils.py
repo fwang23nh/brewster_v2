@@ -164,7 +164,7 @@ class ModelConfig:
     Parameters
     ----------
     samplemode: str
-        The samplemode to use for parameter generation ('mcmc' or 'pymultinest')
+        The samplemode to use for parameter generation ('mcmc', 'multinest' or 'nautilus')
     use_disort : int, optional
         Use DISORT flag (default: 0)
     gas_parameter_sharing : dict, optional
@@ -261,6 +261,15 @@ class ModelConfig:
         self.init_MPI = False
         self.dump_callback = None
 
+        # Default nautilus parameters (nautilus-sampler docs). resume and
+        # verbose above are shared with nautilus.
+        self.n_live = 2000
+        self.n_batch = None  # None: smallest multiple of the MPI worker count >= 100
+        self.n_networks = 4
+        self.f_live = 0.01
+        self.n_eff = 10000
+        self.discard_exploration = True  # needed for unbiased posterior and evidence
+
         self.dictionary_normal = self.model_normal_dic_gen()
         self.dictionary_sampling = self.model_sampling_dic_gen()
 
@@ -331,8 +340,20 @@ class ModelConfig:
                 'init_MPI': self.init_MPI,
                 'dump_callback': self.dump_callback
             }
+        elif self.samplemode.lower() == 'nautilus':
+            return {
+                'ndim': self.ndim,
+                'n_live': self.n_live,
+                'n_batch': self.n_batch,
+                'n_networks': self.n_networks,
+                'f_live': self.f_live,
+                'n_eff': self.n_eff,
+                'discard_exploration': self.discard_exploration,
+                'resume': self.resume,
+                'verbose': self.verbose
+            }
         else:
-            raise ValueError("Unsupported samplemode. Please choose 'mcmc' or 'multinest'.")
+            raise ValueError("Unsupported samplemode. Please choose 'mcmc', 'multinest' or 'nautilus'.")
 
     def update_dictionary(self):
         """Update the model configuration dictionary with the current attributes."""
@@ -397,6 +418,19 @@ class ModelConfig:
                 f"- max_iter: {self.max_iter}\n"
                 f"- init_MPI: {self.init_MPI}\n"
                 f"- dump_callback: {self.dump_callback}\n"
+            )
+        elif self.samplemode.lower() == 'nautilus':
+            samplemode_info = (
+                f"nautilus: \n----------------------\n"
+                f"- ndim: {self.ndim} \n"
+                f"- n_live: {self.n_live}\n"
+                f"- n_batch: {self.n_batch}\n"
+                f"- n_networks: {self.n_networks}\n"
+                f"- f_live: {self.f_live}\n"
+                f"- n_eff: {self.n_eff}\n"
+                f"- discard_exploration: {self.discard_exploration}\n"
+                f"- resume: {self.resume}\n"
+                f"- verbose: {self.verbose}\n"
             )
         return base_info + samplemode_info
 
@@ -1288,7 +1322,7 @@ class Retrieval_params:
                         'Multinest_prior':None
                         }
                 
-        elif self.samplemode.lower() == 'multinest':
+        elif self.samplemode.lower() in ('multinest', 'nautilus'):
             dictionary['params'] = {
                     'M': {
                         'initialization': None,
@@ -1337,7 +1371,7 @@ class Retrieval_params:
                                 'Multinest_prior':['uniform',0.5,2]
                             }
         else:
-            raise ValueError("Unsupported samplemode. Please choose 'mcmc' or 'multinest'.")
+            raise ValueError("Unsupported samplemode. Please choose 'mcmc', 'multinest' or 'nautilus'.")
             
         # Remove 'scale1' and 'scale2' if fwhm condition is not met
 
@@ -2456,8 +2490,10 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
     - The function reads pickled opacity files. Each file must contain a tuple:
       (rawwavenum, inpress, inlinetemps, inlinelist)
     - The linelist is interpolated in log10 space for both pressure and opacity.
-    - HDF5 input follows the Cthulhu convention: log(sigma) is log10(m^2/molecule).
-      It is converted to log10(cm^2/molecule) for the forward model.
+    - HDF5 input: the log(sigma) units are read from the file header (group attribute
+      'log_sigma_units' and/or the 'Units' attribute of the 'log(sigma)' dataset).
+      log10(sigma/m^2) is converted to log10(sigma/cm^2); log10(sigma/cm^2) is kept.
+      A ValueError is raised if no unit information is found.
     - The function can optionally modify gas names for alkali line updates (malk).
 
     - The function now also support HDF5 pacity files.
@@ -2536,7 +2572,9 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
                 for j in range (r1,r2+1):
                     pfit = interp1d(np.log10(inpress),np.log10(inlinelist[:,i,j]))
                     linelist[gas,:,i,(j-r1)] = np.asfortranarray(pfit(np.log10(press)))
-        linelist[np.isnan(linelist)] = -50.0
+        # Zero cross sections (e.g. truncated line wings in 12co_xsecs_R30K.pic)
+        # give log10 = -inf; floor them like NaNs.
+        linelist[np.isnan(linelist) | np.isneginf(linelist)] = -50.0
 
 
     elif gasdata[0][3].endswith(".hdf5"):
@@ -2596,11 +2634,47 @@ def get_opacities(gaslist,w1,w2,press,xpath='../Linelists',xlist='gaslistR10K.da
                         f"expected ({logP_gas.size}, {T_gas.size}, {nu_gas.size})."
                     )
 
+                # Read the cross-section units from the file header.
+                # Unit info can be on the group ('log_sigma_units') and/or on
+                # the 'log(sigma)' dataset ('Units'). marv needs log10(sigma/cm^2).
+                found_units = []
+                if 'log_sigma_units' in g.attrs:
+                    found_units.append(g.attrs['log_sigma_units'])
+                if 'Units' in g['log(sigma)'].attrs:
+                    found_units.append(g['log(sigma)'].attrs['Units'])
+
+                unit_shift = []
+                for u in found_units:
+                    if isinstance(u, bytes):
+                        u = u.decode()
+                    u_clean = str(u).replace(' ', '').lower()
+                    if u_clean == 'log10(sigma/cm^2)':
+                        unit_shift.append(0.0)
+                    elif u_clean == 'log10(sigma/m^2)':
+                        unit_shift.append(4.0)   # m^2 -> cm^2
+                    else:
+                        raise ValueError(
+                            f"{gaslist[gas]} ({lists[gas]}): unrecognised log(sigma) units '{u}'. "
+                            f"Expected 'log10(sigma/cm^2)' or 'log10(sigma/m^2)'."
+                        )
+
+                if len(unit_shift) == 0:
+                    raise ValueError(
+                        f"{gaslist[gas]} ({lists[gas]}): no log(sigma) unit information found. "
+                        f"Add a 'log_sigma_units' attribute to group '{g.name}' or a 'Units' "
+                        f"attribute to its 'log(sigma)' dataset ('log10(sigma/cm^2)' or 'log10(sigma/m^2)')."
+                    )
+                if len(set(unit_shift)) > 1:
+                    raise ValueError(
+                        f"{gaslist[gas]} ({lists[gas]}): conflicting log(sigma) units in header: {found_units}."
+                    )
+                unit_shift = unit_shift[0]
+
                 # Interpolate in log-pressure space
                 for i in range(ntemps):
                     for j in range(r1, r2 + 1):
-                        # Convert m^2/molecule to cm^2/molecule for line_mixer.
-                        y = log_sigma[:, i, j] + 4.0
+                        # Convert to log10(cm^2/molecule) for line_mixer.
+                        y = log_sigma[:, i, j] + unit_shift
                         pfit = interp1d(
                             logP_gas, y,
                             kind='linear',

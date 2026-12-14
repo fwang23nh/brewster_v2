@@ -14,7 +14,8 @@ variables or saved results remain in memory for the next.
 Start with Tutorials 1–3 for configuration, spectrum generation, and instrument
 response files. Tutorials 4 and 4.5 analyse clear and cloudy MCMC retrievals.
 Tutorials 5–9 cover specialized priors, cloud diagnostics, chemistry, temperature
-profiles, and opacity tables.
+profiles, and opacity tables. Tutorial 10 computes an isotopologue cross-section
+table with Cthulhu and resamples it onto the R30K opacity grid.
 
 Before running a notebook
 -------------------------
@@ -47,6 +48,7 @@ Worked notebooks
    Tutorial 7: Compare retrieved and equilibrium chemistry <tutorials/Brewster_v2_Tutorial_7_Gas_Abundances_vs_Chemical_Equilibrium.ipynb>
    Tutorial 8: Configure a gradient P–T profile <tutorials/Brewster_v2_Tutorial_8_TP_Profile_Type_4.ipynb>
    Tutorial 9: Inspect gas opacity tables <tutorials/Brewster_v2_Tutorial_9_Gas_Opacity.ipynb>
+   Tutorial 10: Compute and downsample an isotopologue opacity table <tutorials/Brewster_v2_Tutorial_10_Isotopologue_Opacity.ipynb>
 
 Cross-section resampling examples
 ---------------------------------

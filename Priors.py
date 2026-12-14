@@ -242,7 +242,7 @@ class Priors:
 
     Modes
     -----
-    samplemode : {'mcmc', 'multinest'}
+    samplemode : {'mcmc', 'multinest', 'nautilus'}
         Controls prior evaluation strategy:
         - 'mcmc': evaluates log-prior with rejection and post-processing checks
         - 'multinest': applies unit-cube transformation to physical parameters
@@ -329,7 +329,7 @@ class Priors:
             # evaluate MCMC prior
             self.evaluate(theta)
 
-        elif self.samplemode == 'multinest':
+        elif self.samplemode in ('multinest', 'nautilus'):
 
             self._build_gas_parameter_list()
             self._build_pt_parameter_list()
@@ -1130,7 +1130,7 @@ class Priors:
                 f"{self.post_check_info}\n"
             )
         
-        elif self.samplemode == 'multinest':
+        elif self.samplemode in ('multinest', 'nautilus'):
 
             param_prior_list = []
 
