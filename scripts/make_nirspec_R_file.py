@@ -25,8 +25,8 @@ logf_flag 1 (NRS1, blue) and 2 (NRS2, red). Scale flags are all 0 (no
 extra scaling parameters).
 
 Usage:
-    python scripts/make_nirspec_R_file.py W0415_G395H_spectrum.dat \
-        W0415_G395H_R_file.txt [--mode FS --grating G395H --filter F290LP]
+    python scripts/make_nirspec_R_file.py MyObject_G395H_spectrum.dat \
+        MyObject_G395H_R_file.txt [--mode FS --grating G395H --filter F290LP]
         [--split 3.73 | --n-regions 1]
 """
 import argparse
