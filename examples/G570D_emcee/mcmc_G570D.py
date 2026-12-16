@@ -52,7 +52,7 @@ model_config_instance = utils.ModelConfig(samplemode, do_fudge, cloudpath=cloudp
 io_config_instance = utils.IOConfig()
 
 
-io_config_instance.outdir="/beegfs/car/fei/lsr1835/test/"
+io_config_instance.outdir="/path/to/results/"  # Keep the trailing slash.
 io_config_instance.runname='V2_G570D_test'
 io_config_instance.update_dictionary()
 
