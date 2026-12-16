@@ -36,9 +36,11 @@ their default priors and joint checks are not equivalent.
 
 ``samplemode="mcmc"`` uses the ensemble-MCMC workflow and retrieves ``logg``
 and ``r2d2`` directly. ``samplemode="multinest"`` uses nested sampling and its
-mass/radius/distance parameterization. The associated default priors are stored
+mass/radius/distance parameterization. ``samplemode="nautilus"`` is a second
+nested sampler that shares the MultiNest parameters, priors, and likelihood;
+see :doc:`nautilus`. The MCMC and nested-sampling default priors are stored
 in different dictionary fields; always inspect them rather than assuming the
-two modes are identical.
+modes are identical.
 
 5. Save reproducibility products
 --------------------------------
@@ -46,7 +48,8 @@ two modes are identical.
 See :doc:`running_restarting_monitoring` for launch commands, checkpoint
 behaviour, continuing MCMC from saved walker positions, and progress files.
 
-A complete analysis needs the chain or posterior samples together with:
+A complete analysis needs the chain or posterior samples (for nautilus,
+``*_nautilus_posterior.pic``) together with:
 
 * ``*_runargs.pic`` — numerical model inputs;
 * ``*_configs.pic`` — retrieval and model configuration;

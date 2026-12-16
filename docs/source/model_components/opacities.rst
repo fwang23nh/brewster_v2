@@ -74,7 +74,8 @@ They do not specify the resolving power of the observations.
      - 30,000
      - Selects ``h2o_UCL2017_xsecs_R30K.pic`` for water and
        ``ch4_hitemp_xsecs_R30K.pic`` for methane; it also lists additional
-       species and isotopologues.
+       species and per-molecule isotopologue tables (for example
+       ``iso_13co_li``, ``iso_c18o``, ``iso_h2_18o``, ``iso_13ch4``).
 
 R30K uses approximately three times as many spectral samples over the same
 wavelength interval, increasing the size of the loaded opacity array and the
@@ -131,12 +132,37 @@ the cross section is multiplied by the species VMR and total column density;
 the code converts cm\ :sup:`2` to m\ :sup:`2` when combining it with the
 column density expressed in SI units.
 
+Table entries whose log cross section is NaN, or :math:`-\infty` from an exact
+zero (for example truncated line wings), are set to
+:math:`\log_{10}\sigma=-50`, i.e. effectively no absorption. This floor keeps
+the forward model finite; it does not supply physical opacity where the table
+has none, so check coverage of the tables you select.
+
 Use each table's actual pressure, temperature, and wavelength limits. The
 plotting example rejects requests outside those limits and checks for invalid
 cross sections. It does not replace invalid values with an arbitrary floor.
-This example covers the legacy pickle tables only; do not apply its linear
-cross-section interpretation to HDF5 datasets named ``log(sigma)`` without
-checking their units and format.
+This example covers the pickle tables only; HDF5 tables store log cross
+sections and are described next.
+
+HDF5 tables
+-----------
+
+A manifest entry ending in ``.hdf5`` is read by the HDF5 branch of
+``utils.get_opacities``. Each table stores ``log(sigma)``, base-10 log cross
+section, with axes ``(pressure, temperature, wavenumber)``. Its unit must be
+declared in the file, as the group attribute ``log_sigma_units`` and/or the
+``Units`` attribute of the ``log(sigma)`` dataset, with one of these values:
+
+* ``log10(sigma/cm^2)``: used unchanged;
+* ``log10(sigma/m^2)``: converted to cm\ :sup:`2` by adding 4, as for tables
+  written by Cthulhu.
+
+A missing, unrecognised, or conflicting unit raises ``ValueError``.
+Earlier versions assumed m\ :sup:`2` for every HDF5 table, so an HDF5 file
+without unit attributes that previously loaded now fails: add the attribute
+after checking the table's actual unit rather than guessing it.
+:doc:`Tutorial 10 <../tutorials/Brewster_v2_Tutorial_10_Isotopologue_Opacity>`
+writes an HDF5 table with these attributes and resamples it onto the R30K grid.
 
 Plot the gas cross sections
 ---------------------------
@@ -186,5 +212,15 @@ The gas-list plots show individual line cross sections, not all opacity in
 the forward model. Collision-induced absorption uses separate CIA tables;
 H-minus bound-free/free-free and H2-minus free-free contributions are handled
 by the BFF calculation controlled by ``do_bff``. Rayleigh scattering and
-:doc:`clouds` also have separate calculations. The chemistry and vertical
+:doc:`clouds` also have separate calculations.
+
+CH4 Rayleigh scattering and H2–CH4 CIA are added only for a gas the code
+recognises as the main methane isotopologue: ``ch4``, ``12ch4``, or ``12C1H4``
+(case-insensitive, optionally prefixed ``iso_``). Minor isotopologues such as
+``iso_13ch4`` or ``iso_12ch3D`` are not treated as CH4. If no gas matches but
+a name contains C and H, setup warns that these opacities will be omitted; it
+also warns if several gases match. Before December 2026 the gas names were
+passed to Fortran incorrectly and these two CH4 contributions were never
+included; the effect on the ``check_brewster`` T-dwarf benchmark is below
+0.02%, but it can matter for methane-rich atmospheres. The chemistry and vertical
 abundance choices are described in :doc:`gases`.

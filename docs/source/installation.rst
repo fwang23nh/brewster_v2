@@ -38,6 +38,9 @@ commands in the same environment. The dependency list includes native runtime
 and MPI packages as well as Python packages. Install a compatible Fortran
 compiler before building. MultiNest retrievals also require PyMultiNest and its
 native MultiNest library; these are not included in ``requirements.txt``.
+The retrieval runner imports PyMultiNest for every sampler mode, so install it
+for MCMC and nautilus runs as well. The optional nautilus sampler is installed
+with ``pip install nautilus-sampler``; see :doc:`nautilus`.
 The commands above are an installation recipe. Every ``./build`` prints the
 platform, Python interpreter, NumPy and f2py versions, Fortran compiler, and
 build tool versions, including when the extensions are already up to date.
@@ -90,7 +93,9 @@ The check runs clear and cloudy benchmark cases and reports whether their
 outputs differ by more than 1% from stored benchmarks. It uses
 ``data/gaslistR10K_old.dat``: make sure the downloaded files match that manifest.
 Passing this comparison establishes agreement with those benchmarks, not
-independent physical validation. Investigate reported differences before
+independent physical validation. The December 2026 CH4 Rayleigh/CIA
+identification fix changes the T-dwarf case by less than 0.02%; it remains
+within the 1% mean tolerance. Investigate reported differences before
 changing reference outputs.
 
 For a worked spectrum-generation example, follow :doc:`quickstart`, which

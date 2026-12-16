@@ -29,6 +29,7 @@ Bayesian inference in one configurable workflow.
    model_components/index
    priors_likelihood
    running_restarting_monitoring
+   nautilus
    tutorials
    Cross-section_downsampling
    postprocessing

@@ -127,6 +127,16 @@ abundance and splits it using the built-in abundance ratio. The analogous
 and free-free H-minus opacity is controlled separately by ``do_bff`` and the
 chemical-equilibrium support table loaded by :class:`utils.ModelConfig`.
 
+With ``do_bff=1``, the H, H-minus, and electron fractions are added to the
+trace-gas VMRs, and the remainder is shared between H2 and He. In very hot
+layers, where H2 is largely dissociated, this sum can exceed one. The forward
+model then stops with ``Brewster forward model: gas fractions sum to more than
+1``, after printing the layer and fractions, rather than continuing with
+negative H2/He fractions and an incorrect mean molecular weight. In a
+retrieval this ends the job. Treat it as a sign that the proposed profile
+reaches temperatures outside the regime of the bound-free/free-free treatment,
+and review the P–T priors rather than suppressing the check.
+
 .. warning::
 
    The older ``H`` gas-profile branch is present in comments and some prior

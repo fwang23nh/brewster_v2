@@ -19,13 +19,14 @@ Slab
    Parameters include total optical depth at 1 µm, log base pressure, and
    thickness ``dp`` in pressure decades.
 
- Deck
-
- An optically thick cloud whose top is retrieved. The layer optical depth
+Deck
+   An optically thick cloud whose top is retrieved. The layer optical depth
    grows exponentially below the top; by definition, cumulative cloud optical
-   depth is one at the deck-top pressure. The ``dp`` parameter controls its decay scale in log space. This can be set to any value, but in practice the optical depth never falls off more slowly than the atmopshere scale height. Hence, it is recommended to apply a prior to this such that dp < 0.4 (in log-pressure dex).
+   depth is one at the deck-top pressure. The ``dp`` parameter controls its
+   decay scale in log space. It can take any value, but in practice the
+   optical depth does not fall off more slowly than the atmospheric scale
+   height, so a prior with ``dp < 0.4`` (in log-pressure dex) is recommended.
 
-   
 Visual comparison
 ~~~~~~~~~~~~~~~~~
 
@@ -92,8 +93,9 @@ Opacity models
      - Reference optical depth scaled with a wavelength power law.
    * - Mie
      - condensate opacity plus particle-distribution parameters
-     - Uses the saved efficiency grids for the condensate named after ``--``
-       in the generated cloud identifier.
+     - Uses the saved efficiency grid ``<cloud_name>.pic`` in
+       ``ModelConfig.cloudpath``, for example ``Fe.mieff.pic`` for
+       ``cloud_name="Fe.mieff"``.
 
 Wavelength comparison
 ~~~~~~~~~~~~~~~~~~~~~
@@ -150,13 +152,14 @@ Particle distributions
 Configuration examples
 ----------------------
 
-One silicate slab in patch 1:
+Mie clouds are named by their optical-data file without the ``.pic``
+extension, so include ``.mieff``. One silicate slab in patch 1:
 
 .. code-block:: python
 
    do_clouds = 1
    npatches = 1
-   cloud_name = ["Mg2SiO4"]
+   cloud_name = ["Mg2SiO4.mieff"]
    cloud_type = ["slab"]
    cloudpatch_index = [[1]]
    particle_dis = ["log_normal"]
@@ -167,7 +170,7 @@ in the cloudy patch:
 .. code-block:: python
 
    npatches = 2
-   cloud_name = ["Fe", "Mg2SiO4"]
+   cloud_name = ["Fe.mieff", "Mg2SiO4.mieff"]
    cloud_type = ["deck", "slab"]
    cloudpatch_index = [[1, 2], [1]]
    particle_dis = ["hansen", "log_normal"]
@@ -175,6 +178,37 @@ in the cloudy patch:
 For generic opacity models, set ``cloud_name`` to ``"grey"`` or
 ``"powerlaw"``. For a clear atmosphere use ``do_clouds=0`` and
 ``cloud_name=["clear"]``.
+
+``cloud_type`` must be ``"deck"`` or ``"slab"`` for every cloud other than
+``"clear"``; any other value raises ``ValueError`` when ``Retrieval_params``
+is built. Every Mie file used in one run must share the same wavelength and
+radius grid, which is taken from the first Mie cloud; a mismatch raises
+``ValueError`` in ``ArgsGen``. Only the Mie files of the configured clouds are
+read; ``H2O.mieff.pic`` is needed only when a cloudy run has no Mie cloud.
+
+Repeated clouds
+~~~~~~~~~~~~~~~
+
+The same cloud can appear more than once, for example two grey slabs at
+different pressures. Each repeat receives its own parameters with a numeric
+suffix; the first keeps the unsuffixed names:
+
+.. code-block:: python
+
+   cloud_name = ["grey", "grey"]
+   cloud_type = ["slab", "slab"]
+   # parameters: tau_gcs, logp_gcs, dp_gcs, omega_gcs,
+   #             tau_gcs_2, logp_gcs_2, dp_gcs_2, omega_gcs_2
+
+Repeated Mie clouds carry the suffix on the species part, e.g. ``logp_mcd_Fe``
+and ``logp_mcd_Fe_1``, and still read ``Fe.mieff.pic``. The numbering
+convention differs between generic and Mie clouds, so read parameter names
+from ``re_params.dictionary`` rather than constructing them. Repeated clouds
+with identical priors are exchangeable: the posterior can be multimodal under
+relabelling, so order them through their priors (for example disjoint
+pressure ranges) when the clouds are meant to be physically distinct.
+Before November 2026, repeated grey and power-law clouds shared one set of
+parameter names and collided in the parameter vector.
 
 Patch coverage
 --------------

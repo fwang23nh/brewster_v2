@@ -95,6 +95,34 @@ reference-gradient priors on the new knot pressures. Tutorial 8 derives both
 fitting and plotting knots from the model grid. Reference-profile coverage
 must still be checked separately from model-grid coverage.
 
+Type 7 inversion option
+-----------------------
+
+Type 7 has an ``inversion`` entry in ``re_params.dictionary['pt']``, default
+``False``. Set it after constructing ``Retrieval_params``:
+
+.. code-block:: python
+
+   re_params.dictionary["pt"]["inversion"] = True  # allow thermal inversions
+
+With ``inversion=False``, both samplers require
+``T1 < T2 < T3 < Tconnect``, where
+:math:`T_\mathrm{connect} = [\tfrac{3}{4}T_\mathrm{int}^4(\tfrac{2}{3}+0.1)]^{1/4}`,
+and a temperature that does not decrease with pressure through the whole
+profile. MCMC applies this in the joint prior; MultiNest and nautilus order
+the nodes in the unit-cube transform and reject non-monotonic profiles in the
+likelihood. With ``inversion=True`` the node priors are independent; the MCMC
+joint prior still applies its other type-7 parameter checks and the
+1–6000 K temperature range.
+
+For MultiNest and nautilus, ``Tint``, ``T1``, ``T2``, and ``T3`` have no default
+``Multinest_prior`` and must be set explicitly; see :doc:`../priors_likelihood`
+for the ordered-prior construction and its conditions on the upper bounds.
+Before November 2026 the MultiNest ordering read values that had not yet been
+set, so it was not enforced. MultiNest type-7 drivers that relied on
+independent temperature priors should set ``inversion=True`` to keep that
+behaviour.
+
 Example comparison
 ------------------
 

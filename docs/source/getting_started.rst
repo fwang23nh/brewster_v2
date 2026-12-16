@@ -4,7 +4,8 @@ Getting started
 Brewster v2 separates a retrieval into two configuration objects:
 
 ``Retrieval_params``
-   Defines what is retrieved: sampler, chemistry, gases, vertical profiles,
+   Defines what is retrieved: sampler (``mcmc``, ``multinest``, or
+   ``nautilus``), chemistry, gases, vertical profiles,
    P–T profile, clouds, patches, and nuisance parameters.
 
 ``ModelConfig``

@@ -61,8 +61,13 @@ example ``mcnuggets_my_run.py``, and edit its existing configuration values:
    w2 = 20.0
    testrun = 1
    testlen = 10
+   xpath = None                         # Override the saved opacity directory.
+   xlist = None                         # Override the saved gas manifest.
 
 These are assignments inside the template, not command-line arguments.
+Set ``xpath`` and ``xlist`` when the cluster paths differ from those saved
+with the retrieval; relative paths are resolved against the Brewster
+directory, not the launch directory.
 Replace the uncertainty values with those appropriate to your observations.
 ``sigDist`` is an uncertainty on distance, not parallax; ``sigPhot`` is not a
 fractional flux uncertainty.
@@ -76,12 +81,12 @@ rows, or the final ``testlen`` rows when ``testrun = 1``.
 
 .. important::
 
-   This driver loads emcee-style chains. It is not a ready-to-run MultiNest
-   post-processor. Although ``teffRM`` contains a MultiNest branch, its later
-   mass calculation accesses ``params_instance.logg`` even though that branch
-   computes a local ``logg`` from retrieved ``M`` and ``R``. The sample loader,
-   gravity handling, and radius convention need checking before adapting this
-   workflow to a MultiNest retrieval.
+   This driver loads emcee chains only and raises ``ValueError`` for any
+   other ``samplemode``. ``teffRM`` has a MultiNest branch, which uses the
+   retrieved ``M`` and ``R`` and applies no extra distance or calibration
+   uncertainty, but there is no loader for MultiNest or nautilus samples yet.
+   Adapting the workflow to those samplers requires reading their weighted
+   samples and checking the radius convention described below.
 
 Run on the cluster
 ------------------
@@ -121,44 +126,48 @@ resource requests for the opacity grid and number of samples. Submit with
 What is calculated?
 -------------------
 
-For each sample, ``teffRM(theta, re_params, sigDist, sigPhot)`` calls the forward
-model and processes the spectrum with convolution disabled. It uses the saved
-``do_scales`` setting; wavelength shifting follows ``proc_spec``'s default.
-The flux density is in W m\ :sup:`−2` µm\ :sup:`−1`, and integration over
-wavelength in µm gives an observed flux in W m\ :sup:`−2`.
+For each sample, ``teffRM(theta, re_params, sigDist, sigPhot)`` calls
+``test_module.modelspec`` and integrates the native model spectrum: no
+instrumental convolution, wavelength shift, rotational broadening, or segment
+scaling is applied. The flux density is in W m\ :sup:`−2` µm\ :sup:`−1`, and
+integration over wavelength in µm gives an observed flux in W m\ :sup:`−2`.
 
-Writing :math:`q = (R/d)^2`, the derived quantities follow
+Writing :math:`q = (R/d)^2` for the retrieved ``r2d2``, and :math:`d'` and
+:math:`c` for one random draw of the distance and of the flux-calibration
+factor, the derived quantities follow
 
 .. math::
 
    \begin{aligned}
-   F_{\rm bol} &\simeq \sum_j F_{\lambda,j}\,\Delta\lambda_j, \\
-   L_{\rm bol} &= 4\pi d^2 F_{\rm bol}, \\
-   T_{\rm eff} &= \left(\frac{F_{\rm bol}}{q\sigma_{\rm SB}}\right)^{1/4}, \\
-   R &= d\sqrt{q}, \\
-   M &= \frac{gR^2}{G}.
+   F_{\rm bol} &= \int_{w_1}^{w_2} F_\lambda\,d\lambda, \\
+   T_{\rm eff} &= \left(\frac{F_{\rm bol}}{q\,\sigma_{\rm SB}}\right)^{1/4}, \\
+   R &= d'\sqrt{c\,q}, \\
+   L_{\rm bol} &= 4\pi R^2\,\sigma_{\rm SB}T_{\rm eff}^4, \\
+   M &= \frac{gR^2}{G},
    \end{aligned}
 
+with :math:`d'\sim\mathcal{N}(d,\,\texttt{sigDist})` in pc and
+:math:`c=10^{-0.4\,\delta m}`, :math:`\delta m\sim\mathcal{N}(0,\,\texttt{sigPhot})`.
 
-The helper uses centred bin widths for interior wavelength samples and omits
+The integral is a trapezoidal sum over the sorted model wavelengths, including
 the endpoints. The default 0.7–20 µm interval is a finite-band approximation
 to bolometric flux. Check that omitted flux is negligible for your atmosphere;
 a longer wavelength interval is only useful if the opacity data support it.
-Also verify increasing wavelength order and finite, positive integrated flux.
 
-For the MCMC path, luminosity and temperature use the retrieved ``r2d2`` and
-nominal distance. The helper adds independent Gaussian distance and
-photometric-calibration perturbations when deriving radius, and uses that radius
-with retrieved ``logg`` to derive mass. Thus these extra uncertainties are not
-propagated into all four quantities. It converts ``logg`` from cgs to SI and
-returns radius using 71,492 km per Jupiter radius and mass using
-:math:`1.898\times10^{27}` kg per Jupiter mass.
+For the MCMC path, :math:`T_{\rm eff}` depends only on the retrieved
+``r2d2``, so it is unaffected by the distance and calibration uncertainties.
+Luminosity, radius, and mass share the same draw of :math:`d'` and :math:`c`,
+so those uncertainties propagate consistently into all three. Mass uses the
+retrieved ``logg`` converted from cgs to SI. The output radius uses 71,492 km
+per Jupiter radius and mass uses :math:`1.898\times10^{27}` kg per Jupiter
+mass. (The MultiNest branch instead reads ``R`` in units of 69,911 km, as the
+forward model does, before converting the output to the 71,492 km convention.)
 
-The helper currently replaces NaN spectral fluxes with zero before integration.
-A finite output therefore does not establish that the spectrum was valid:
-inspect representative spectra and investigate invalid fluxes before reporting
-physical results. Negative perturbed radius-squared scaling can also produce
-invalid radius and mass values.
+``teffRM`` raises ``ValueError`` if the spectrum, the integrated flux, the
+perturbed distance, or any output value is not finite and positive where
+required. The driver then aborts all MPI ranks, so a single invalid sample
+stops the job rather than being written as zero or NaN. Diagnose the failing
+sample instead of removing it silently.
 
 Load the output locally
 -----------------------

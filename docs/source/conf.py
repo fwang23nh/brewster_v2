@@ -27,11 +27,13 @@ extensions = [
 ]
 extensions.append("nbsphinx")
 
+# Compiled Fortran extensions (forward_model/build) and MPI/MultiNest are not
+# available on a documentation server; mock them so autodoc can import modules.
 autodoc_mock_imports = [
-    "forwardmodel",
-    "ciamod",
+    "forward_model",
     "mpi4py",
     "pymultinest",
+    "schwimmbad",
 ]
 
 
