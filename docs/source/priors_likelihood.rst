@@ -1,12 +1,6 @@
 Priors and likelihood
 =====================
 
-A retrieval combines a probability model for the observations with prior
-assumptions about the atmosphere and nuisance parameters. This guide describes
-what the current implementation evaluates. Read it alongside
-:doc:`observations_instruments`, :doc:`model_components/index`, and the explicit
-example in :doc:`first_retrieval`.
-
 Posterior evaluation
 --------------------
 
@@ -17,26 +11,20 @@ For ensemble MCMC, ``test_module.lnprob(theta, re_params)`` evaluates
    \log p(\theta\mid D) = \log p(\theta) + \log\mathcal{L}(D\mid\theta)
                           + \mathrm{constant}.
 
-It constructs ``Priors.Priors`` using ``settings.runargs``. A non-finite prior
-returns ``-inf`` before evaluating the spectrum. Otherwise ``lnlike`` generates
-a spectrum, applies instrumental processing, and evaluates the data likelihood.
-A NaN likelihood or posterior is converted to ``-inf``. This rejection does not
-diagnose the underlying numerical problem; investigate unexpected invalid
-spectra instead of interpreting every rejection as a physical prior exclusion.
+It builds ``Priors.Priors`` from ``settings.runargs``; a non-finite prior
+returns ``-inf`` before any spectrum is computed. Otherwise ``lnlike`` computes
+the processed spectrum and data likelihood. NaN results become ``-inf``, which
+hides numerical problems: investigate unexpected invalid spectra.
 
-MultiNest receives separate callbacks: one maps its unit cube to parameters
-through ``Priors.Priors``; the other calls ``test_module.lnlike``. It does not
-call the MCMC posterior function or automatically apply all MCMC joint checks.
-``samplemode='nautilus'`` uses the same unit-cube transform and the same
-likelihood callback, so everything this guide says about MultiNest priors also
-applies to nautilus; see :doc:`nautilus`.
+MultiNest uses two callbacks, a unit-cube transform (``Priors.Priors``) and
+``test_module.lnlike``, so not all MCMC joint checks apply. Nautilus uses the
+same callbacks; everything below about MultiNest also applies to it.
 
 Parameter order and configuration
 ---------------------------------
 
-The ordered retrieval dictionary defines the parameter vector. Obtain names
-from ``utils.get_all_parametres`` rather than maintaining independent indices.
-The following snippet assumes ``re_params`` has already been constructed:
+The ordered retrieval dictionary defines the parameter vector; take names
+from it rather than hard-coding indices:
 
 .. code-block:: python
 
@@ -48,8 +36,6 @@ The following snippet assumes ``re_params`` has already been constructed:
    )
    for name in names:
        print(name, initialization[name], bounds[name], transforms[name])
-
-The dictionary fields have different roles:
 
 .. list-table:: Prior configuration fields
    :header-rows: 1
@@ -67,95 +53,77 @@ The dictionary fields have different roles:
      - Named unit-cube transform and arguments, or a parameter-specific
        default when ``None``.
 
-These fields do not automatically stay equivalent when one is edited. Set and
-inspect the specifications for each sampler you intend to use. Missing bounds
-or transforms do not universally mean an uninformative prior.
+Editing one field does not update the others: set and inspect them for
+each sampler you use. A missing bound or transform does not imply an uninformative prior.
 
 MCMC initialization and independent priors
 ------------------------------------------
 
 For ``MC_init_dis=['normal', mu, sigma]`` or ``['uniform', low, high]``,
-``MC_prior_range=[a, b]`` produces a constant log-prior contribution inside the
-strict interval :math:`a<x<b`, and rejection outside. A normal starting
-proposal therefore does not define a Gaussian posterior prior. Its centre and
-width affect the initial ensemble, while the bounds determine this independent
-prior factor.
+``MC_prior_range=[a, b]`` gives a constant log-prior on the strict interval
+:math:`a<x<b`. A normal starting distribution only shapes the initial ensemble;
+it is not a Gaussian prior.
 
 For ``['truncated_gaussian', mu, sigma]`` with ``MC_prior_range=[nleft, nright]``,
-the evaluator uses a normalized Gaussian truncated to
+the prior is a normalized Gaussian on
 
 .. math::
 
    \mu-n_{\rm left}\sigma \le x \le \mu+n_{\rm right}\sigma.
 
-Here the range entries are sigma counts, not physical endpoints. The initializer
-proposes normal draws and retains only those satisfying the bounds and joint
-prior. ``MC_P0_gen`` tests prior finiteness, not the likelihood, and does not
-weight accepted starting draws by their prior density. Initialization is not
-posterior sampling or a convergence diagnostic.
+Range entries are sigma counts, not physical endpoints.
 
-The independent evaluator has explicit branches for normal, uniform, and
-truncated-Gaussian specifications. Customized starting draws are supported by
-the initializer, but their range is not evaluated by an equivalent customized
-branch in ``_check_param_ranges``. Their support must be established by the
-applicable joint checks or by an implementation reviewed for the parameter.
-Do not assume that adding a custom starting callable defines a custom prior.
-
-Priors depend on parameter coordinates. A constant density in ``log_abund``
-is uniform in log VMR, not in linear VMR. Likewise, a constant density in
-``r2d2`` is not uniform in radius. Record units, coordinates, and transformations
-alongside quoted prior limits.
+* ``MC_P0_gen`` keeps draws with a finite prior; it ignores the likelihood and
+  does not weight by prior density. It is not posterior sampling.
+* ``_check_param_ranges`` handles only normal, uniform, and truncated-Gaussian
+  specifications. A custom starting callable does **not** define a custom
+  prior; its support must come from the joint checks or reviewed code.
+* Priors are coordinate-dependent: flat in ``log_abund`` is flat in log VMR,
+  not VMR; flat in ``r2d2`` is not flat in radius. Quote prior limits with
+  their units and coordinates.
 
 Joint MCMC constraints
 ----------------------
 
-``Priors.post_processing_prior`` is called during sampling, despite its name.
-It combines constraints that cannot be represented by independent bounds:
+``Priors.post_processing_prior`` runs during sampling, despite its name:
 
-* Temperature-profile conditions depend on ``ptype``. Type 2 checks transition
+* **Temperature profile** (depends on ``ptype``): type 2 checks transition
   ordering; type 4 checks its bottom temperature and smoothed profile; other
-  profiles have their own conditions. See
-  :doc:`model_components/temperature_pressure`. Profile floors, caps, and
-  smoothing are part of forward-model behaviour, not proof that a proposed
-  atmosphere lies inside the opacity grid.
-* Free chemistry requires the sum of the configured linear abundances to be
-  below unity. Non-uniform profiles receive additional pressure and abundance
-  checks. Combined alkali parameters and equilibrium chemistry have different
-  meanings; see :doc:`model_components/gases`.
-* Retrieved ``logg`` and ``r2d2`` imply radius and mass at the adopted distance:
-  :math:`R=d\sqrt{\mathrm{r2d2}}` and :math:`M=gR^2/G`. The default ``ArgsGen``
-  limits are strict intervals of (1, 80) Jupiter masses and (0.5, 2) Jupiter
-  radii. The current radius check uses 69,911 km per Jupiter radius. Changing
-  distance or these limits changes the accepted joint prior.
-* Tolerance parameters have additional data-dependent variance limits.
-  Cloud checks constrain optical depth, placement, extent, and particle or
-  analytic-opacity parameters; these are separate physical quantities.
-  Optional H-minus perturbations add their own profile and metallicity checks.
+  types have their own (see :doc:`model_components/temperature_pressure`).
+  Profile floors, caps, and smoothing do not guarantee the atmosphere lies
+  inside the opacity grid.
+* **Free chemistry**: linear abundances must sum to below unity; non-uniform
+  profiles get extra pressure and abundance checks (see
+  :doc:`model_components/gases`).
+* **Mass and radius**: ``logg`` and ``r2d2`` imply
+  :math:`R=d\sqrt{\mathrm{r2d2}}` and :math:`M=gR^2/G` at the adopted distance.
+  Default ``ArgsGen`` limits are strict intervals of (1, 80) Jupiter masses and
+  (0.5, 2) Jupiter radii (69,911 km each). Changing the distance or these limits
+  changes the joint prior.
+* **Other**: data-dependent tolerance limits (below); cloud optical depth,
+  placement, extent, and particle/analytic-opacity checks; H-minus
+  perturbation profile and metallicity checks.
 
-For type-1 spline temperatures there is also a smoothing-density contribution,
-not just a pass/fail check. Writing :math:`\Delta^2T` for second differences,
-its implemented form includes
+Type-1 spline profiles also add a smoothing density. With :math:`\Delta^2T`
+the interior second differences and :math:`N_T` the number of temperature
+parameters, it includes
 
 .. math::
 
    -\frac{1}{2\gamma}\sum(\Delta^2T)^2
    -\frac{N_T}{2}\log\gamma + \log p_{\rm IG}(\gamma),
 
-with inverse-Gamma hyperparameters :math:`\alpha=1` and
-:math:`\beta=10^{-5}`. The sum uses the interior second differences;
-:math:`N_T` is the number of temperature parameters. The configured bounds on
-``gamma`` still apply. Do not describe this model as independent uniform
-priors on all temperature knots.
+with inverse-Gamma :math:`\alpha=1`, :math:`\beta=10^{-5}`, plus the
+configured ``gamma`` bounds; the knots do not have independent uniform priors.
 
-A joint rejection changes marginal distributions even when all independent
-factors are constant. Inspect accepted prior draws and derived quantities before
-interpreting apparent posterior bounds as constraints supplied by the data.
+Joint rejections reshape marginals even when all independent factors are flat.
+Check prior draws before reading posterior bounds as data constraints.
 
 Gaussian data likelihood
 -------------------------
 
 For observations :math:`y_i`, instrument-processed model fluxes
-:math:`m_i(\theta)`, and variances :math:`s_i`, the implemented data term is
+:math:`m_i(\theta)`, and variances :math:`s_i`:
 
 .. math::
 
@@ -169,25 +137,22 @@ R-file tolerance flag :math:`j` selects
 
    s_i=\sigma_i^2+10^{t_j}.
 
-``tolerance_parameter_j`` is base-10 log additive variance in the squared flux
-units of the observations. It is neither a fractional uncertainty nor a
-multiplicative error factor. Flag 0 retains the quoted variance. The
-normalization term must remain when variance is retrieved; reducing the
-weighted residual alone does not describe the likelihood.
+``tolerance_parameter_j`` is log10 of an additive variance in squared data
+flux units, not a fractional or multiplicative error. Flag 0 keeps the quoted
+variance. The sum :math:`I` covers:
 
-On the R-file path, ``I`` includes the rows grouped by their tolerance and
-scale flags. On the legacy non-``None`` ``fwhm`` path, ``I`` is every observed
-row, with one tolerance parameter when enabled. (Before December 2026 this
-path used every third row, ``[::3]``.)
-Neither path accepts a covariance matrix or implements a censored likelihood
-for upper limits. The physical model spectrum must undergo the same
-instrumental processing as the observations; see
-:doc:`observations_instruments` for convolution and scale conventions.
+* R-file path: the rows grouped by their tolerance and scale flags.
+* Legacy non-``None`` ``fwhm`` path: every observed row, with one tolerance
+  parameter when enabled. (Before December 2026 it used every third row,
+  ``[::3]``.)
+
+No covariance matrix or censored (upper-limit) likelihood is supported. See
+:doc:`observations_instruments` for instrumental processing.
 
 MultiNest and nautilus transforms and differences
 -------------------------------------------------
 
-``Priors.query_priors()`` lists the registered transform names:
+``Priors.query_priors()`` lists the registered transforms:
 
 .. list-table:: Unit-cube transforms
    :header-rows: 1
@@ -205,79 +170,62 @@ MultiNest and nautilus transforms and differences
    * - ``['centered_log_abund', factor]``
      - Returns log abundance relative to remaining composition budget.
 
-Do not use ``log_uniform`` on a parameter that is already a logarithm merely
-because its name begins with ``log``. Its endpoints are positive linear values;
-the implementation has a special sentinel at cube values less than or equal
-to zero, so boundary behaviour needs checking when testing transforms.
+``log_uniform`` endpoints are positive linear values: do not use it for a
+parameter that is already a logarithm (e.g. names starting ``log``). It has a
+sentinel at cube values :math:`\le 0`; check boundaries when testing.
 
 The default free-gas transform is sequential:
-:math:`\log_{10}X_k=\log_{10}r_k+u_k f`, followed by
-:math:`r_{k+1}=r_k-X_k`, starting from :math:`r_1=1`.
-For the default :math:`f=-12`, this gives a log-distributed fraction of the
-remaining budget. It depends on gas order and is not equivalent to independent
-MCMC log-abundance bounds with a sum-to-unity rejection.
+:math:`\log_{10}X_k=\log_{10}r_k+u_k f`, then
+:math:`r_{k+1}=r_k-X_k`, from :math:`r_1=1` (default :math:`f=-12`). It depends on gas order and differs from MCMC's
+independent log-abundance bounds plus sum-to-unity rejection.
 
-Several limitations matter before comparing samplers or interpreting evidence:
+Differences from MCMC that matter for sampler or evidence comparisons:
 
-* ``None`` can trigger pressure, cloud-extent, or tolerance defaults; in other
-  cases it leaves a coordinate at its unit-cube value. Inspect the resolved
-  transform rather than assuming ``None`` selects a sensible physical prior.
-* The type-2 ``logP3`` default is currently resolved before the P–T
-  transform loop populates ``logP1``, on which it depends. It can therefore
-  read zero instead of the transformed ``logP1``. Do not rely on this default
-  to enforce ordered pressures. Correctly implementing a dependent prior
-  requires resolving each dependency after its upstream parameter is
-  transformed; independent explicit bounds alone do not reproduce that
-  conditional prior.
+* ``None`` gives pressure, cloud-extent, or tolerance defaults for some
+  parameters and the raw unit-cube value for others. Inspect the resolved
+  transform.
+* The type-2 ``logP3`` default is resolved before ``logP1`` is transformed,
+  so it can read ``logP1=0``; it does not enforce pressure ordering, and
+  explicit independent bounds cannot either.
 * Type 7 requires explicit ``Multinest_prior`` entries for ``Tint``, ``T1``,
-  ``T2``, and ``T3``; a missing entry raises ``ValueError``. With the default
-  ``inversion=False``, ``T1`` uses its own prior and ``T2``, ``T3``, and
-  ``Tint`` are then drawn uniformly between the previous node (for ``Tint``,
-  the value that puts the connection temperature above ``T3``) and their own
-  upper bound. All four must be ``uniform``, with upper bounds satisfying
-  upper(``T1``) ≤ upper(``T2``) ≤ upper(``T3``) ≤ 0.8708 × upper(``Tint``);
-  otherwise the transform raises ``ValueError``. These conditional uniforms are not uniform over the
-  ordered region. With ``inversion=True`` the four priors are independent.
-  Versions before November 2026 read these dependencies before they were set,
-  so the ordering was never enforced; see
-  :doc:`model_components/temperature_pressure`.
-* The MultiNest callback does not run the MCMC joint mass/radius, cloud, and
-  chemistry rejection routine. It also retrieves mass and radius through its
-  own parameterization. Shared parameter names do not establish shared priors.
-* Type-4 P–T validity, and for type 7 without inversion a monotonic
-  :math:`T(P)`, are explicitly checked in the nested-sampling likelihood.
-  For type 1, the likelihood also adds the spline smoothing-density term.
-  The nautilus ``log_z`` from a type-1 run is therefore not comparable with
-  other P–T types, as for MultiNest.
-  Consequently that callback is not always a pure observational likelihood.
-  Evidence calculations then need a review of the intended normalized prior
-  measure, including where the smoothing density is applied.
+  ``T2``, and ``T3``; a missing one raises ``ValueError``. With the default
+  ``inversion=False``, ``T1`` uses its own prior, and ``T2``, ``T3``, and
+  ``Tint`` are drawn uniformly from the previous node (for ``Tint``, the
+  value putting the connection temperature above ``T3``) to their own upper
+  bound. All four must be ``uniform`` with
+  upper(``T1``) ≤ upper(``T2``) ≤ upper(``T3``) ≤ 0.8708 × upper(``Tint``),
+  else ``ValueError``. This is not uniform over the ordered region. With
+  ``inversion=True`` the four are independent. Before November 2026 the
+  ordering was not enforced.
+* The MCMC joint mass/radius, cloud, and chemistry checks are not run, and
+  mass and radius are parameterized differently. Shared names do not mean
+  shared priors.
+* The nested-sampling likelihood explicitly checks type-4 P–T validity and,
+  for type 7 without inversion, monotonic :math:`T(P)`. For type 1 it adds
+  the spline smoothing density, so it is not a pure observational likelihood
+  and type-1 ``log_z`` is not comparable with other P–T types. Evidence
+  calculations need a review of the intended normalized prior measure.
 
-These are existing implementation differences, not changes made by this guide.
-A sampler comparison requires matching the actual probability models, including
-coordinate measures and joint constraints, before comparing posterior results.
+Match coordinate measures and joint constraints before comparing samplers.
 
 Tolerance bounds need particular care
 -------------------------------------
 
-For MCMC, the joint check requires additive variance between
-:math:`0.01\min(\sigma_i^2)` and :math:`100\max(\sigma_i^2)` in the selected
-region. For MultiNest's default transform, the corresponding variance limits
-are :math:`[0.01\min(\sigma_i)]^2` and
-:math:`[100\max(\sigma_i)]^2`. The multiplicative factors are squared in the
-latter, so these defaults differ even for identical measurement errors.
+Allowed additive variance:
 
-MultiNest selects R-file errors by flag equality. The MCMC tolerance check
-instead maps an integer parameter index to a contiguous wavelength block.
-Flag-zero blocks, repeated flags, or gaps can break the intended correspondence.
-Inspect that mapping for a multi-instrument run; the likelihood's flag selection
-alone does not establish that the prior uses the same region.
+* MCMC joint check: :math:`0.01\min(\sigma_i^2)` to :math:`100\max(\sigma_i^2)`.
+* MultiNest default transform: :math:`[0.01\min(\sigma_i)]^2` to
+  :math:`[100\max(\sigma_i)]^2`.
+
+These differ for identical errors. Also, MultiNest selects R-file errors by
+flag equality, while the MCMC check maps the parameter index to a contiguous
+wavelength block; flag-zero blocks, repeated flags, or gaps break the
+correspondence. Check it for multi-instrument runs.
 
 Inspect before sampling
 -----------------------
 
-With matching ``theta``, ``re_params``, and ``args_instance`` already available,
-inspect a single MCMC prior using:
+Evaluate one MCMC prior:
 
 .. code-block:: python
 
@@ -290,14 +238,47 @@ inspect a single MCMC prior using:
    if not np.isfinite(prior.priors):
        raise ValueError("Diagnose the rejected state before evaluating a spectrum")
 
-This diagnostic is for ``samplemode='mcmc'``. For MultiNest, ``Priors.Priors``
-expects cube coordinates and returns transformed parameters in ``priors``;
-``resolved_prior_dict`` records the specifications used in that transformation.
-Draw and inspect transformed samples, including derived quantities and
-boundaries, before launching a production run.
+Example with the clear G570D driver of :doc:`first_retrieval`: its starting
+centres, then the same state with ``logP3`` above ``logP1``:
 
-Save the complete configuration, parameter order, distance, instrument flags,
-measurement units, and code/opacity versions with each retrieval. Check prior
-sensitivity and posterior-boundary accumulation. The runner's status field
-labelled ``Reduced Chi2`` is based on log posterior, including normalization
-and prior terms, and must not be reported as conventional reduced chi-squared.
+.. code-block:: python
+
+   names, _ = utils.get_all_parametres(re_params.dictionary)
+   q = (71492e3 / (5.84 * 3.086e16)) ** 2
+   values = dict(h2o=-3.5, co=-5.0, co2=-7.0, ch4=-3.5, nh3=-5.5, h2s=-6.0,
+                 K_Na=-6.5, logg=4.9, r2d2=q, dlambda=0.0, alpha1=0.35,
+                 alpha2=0.15, logP1=-1.0, logP3=1.5, T3=1800.0)
+   theta = np.array([values[name] for name in names])
+
+   for state in (theta, np.where(np.array(names) == "logP3", -2.0, theta)):
+       prior = Priors.Priors(state, re_params, args_instance)
+       print("Log prior:", prior.priors)
+       print("Joint checks:", prior.post_check_info)
+
+Output:
+
+.. code-block:: text
+
+   Log prior: 0.0
+   Joint checks: prior_T: True, prior_gas: True, prior_MR: (True, mass=32.1, Radius=1.0), prior_tolerance_params: True, prior_cloud: None
+   Log prior: -inf
+   Joint checks: prior_T: False, prior_gas: True, prior_MR: (True, mass=32.1, Radius=1.0), prior_tolerance_params: True, prior_cloud: None
+
+The first state passes (log prior 0: all independent factors are flat). The
+second fails ``prior_T`` (unordered type-2 pressures) and is rejected before
+any spectrum is computed. ``Radius`` is in units of 69,911 km;
+``prior_cloud: None`` means not applicable (clear atmosphere).
+
+Passing ``prior_T`` does not mean a physical profile: here the profile is
+negative at the top and ``TPmod`` floors it at 100 K
+(:doc:`model_components/temperature_pressure`). Plot it.
+
+For MultiNest, ``Priors.Priors`` takes cube coordinates and returns
+transformed parameters in ``priors``; ``resolved_prior_dict`` records the
+specifications. Inspect transformed draws before a production run.
+
+Save the configuration, parameter order, distance, instrument flags, units,
+and code/opacity versions with each retrieval, and check prior sensitivity and
+posterior pile-up at boundaries.
+The runner's ``Reduced Chi2`` field includes normalization and prior terms;
+do not report it as a reduced chi-squared.

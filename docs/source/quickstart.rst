@@ -1,40 +1,34 @@
 Quickstart: generate a spectrum
 ===============================
 
-Follow :doc:`Tutorial 2: Generate a spectrum
-<tutorials/Brewster_v2_Tutorial_2_Make_a_Spectrum>` for the worked example.
-The notebook contains the configuration, parameter initialization, forward-model
-calls, instrumental processing, and plotting code in one place.
+The worked example is :doc:`Tutorial 2: Generate a spectrum
+<tutorials/Brewster_v2_Tutorial_2_Make_a_Spectrum>`: configuration,
+parameter initialization, forward model, instrumental processing, and plots.
 
 Before you start
 ----------------
 
-Complete :doc:`installation`, including the Fortran build. Download the gas
-and cloud tables selected in the notebook and update their paths for your
-installation. The current Tutorial 2 example uses a cloudy atmosphere with
-water and methane; it requires the selected Mie-cloud optical data as well as
-the gas tables and supplied observation and response files.
-
-Open the notebook from within the Brewster repository and run its repository
-path cell before the imports. Run the remaining cells in order in a fresh
-kernel. The displayed outputs come from earlier runs and do not establish
-that your current setup has been executed.
+* Complete :doc:`installation`, including the Fortran build.
+* Tutorial 2 uses a cloudy atmosphere with water and methane. Download the
+  gas tables and Mie-cloud optical data it selects, and update their paths.
+  It also uses the supplied observation and response files.
+* Open the notebook from inside the Brewster repository, run the repository
+  path cell first, then the rest in order in a fresh kernel. Stored outputs
+  are from earlier runs, not proof your setup works.
 
 What to inspect
 ---------------
 
-Check the ordered parameter list, the generated temperature structure, and
-the native and instrument-processed spectra. Confirm finite model flux,
-consistent flux units, and wavelength coverage for all observations and
-convolution kernels. The random initialized atmosphere is illustrative;
-agreement with the observations is not expected.
+* The ordered parameter list and the temperature profile.
+* Native and instrument-processed spectra: finite flux, consistent units,
+  and wavelength coverage for all observations and convolution kernels.
 
-For data and response-file preparation, see :doc:`observations_instruments`.
-For atmospheric parameterizations, see :doc:`model_components/index`.
+The randomly initialized atmosphere is illustrative; it is not expected to
+match the observations. See :doc:`observations_instruments` for data and
+response files and :doc:`model_components/index` for parameterizations.
 
 Next step
 ---------
 
-Continue with :doc:`first_retrieval` once you can generate and inspect a
-spectrum. Review :doc:`priors_likelihood` before choosing initialization and
-prior settings for a retrieval.
+:doc:`first_retrieval`. Read :doc:`priors_likelihood` before choosing
+initialization and prior settings.

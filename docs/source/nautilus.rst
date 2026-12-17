@@ -3,46 +3,41 @@ Nested sampling with nautilus
 
 ``samplemode="nautilus"`` runs a retrieval with the
 `nautilus <https://nautilus-sampler.readthedocs.io/en/stable/>`_ nested
-sampler, as an alternative to MultiNest. nautilus uses neural-network bounds
-and often needs fewer likelihood calls than MultiNest. It does not make an
-individual forward-model call faster: check how many calls MultiNest needed,
-and how long one call takes, before expecting a speed-up.
+sampler instead of MultiNest. Its neural-network bounds often need fewer
+likelihood calls than MultiNest, but each forward-model call is no faster:
+compare MultiNest's call count and per-call time before expecting a speed-up.
 
 Relation to MultiNest
 ---------------------
 
 nautilus samples the same probability model as MultiNest:
 
-* The parameter vector, including the retrieved mass ``M`` and radius ``R``,
-  is the same, and every ``Multinest_prior`` specification is used unchanged.
-* The prior transform is the existing unit-cube transform in
-  ``Priors.Priors``.
-* The prior terms that MultiNest evaluates inside ``test_module.lnlike`` are
-  applied identically: the type-1 smoothing density and the type-4 and
-  type-7 (non-inversion) temperature checks.
+* Same parameter vector (including retrieved mass ``M`` and radius ``R``) and
+  unchanged ``Multinest_prior`` specifications.
+* Same unit-cube prior transform, ``Priors.Priors``.
+* Same prior terms inside ``test_module.lnlike``: the type-1 smoothing density
+  and the type-4 and type-7 (non-inversion) temperature checks.
 
-Read :doc:`priors_likelihood` for these conventions and for the differences
-from the MCMC prior. An existing MultiNest driver needs only the sampler
-settings below.
+See :doc:`priors_likelihood` for these conventions and the differences from
+the MCMC prior. An existing MultiNest driver needs only the sampler settings
+below.
 
 Installation
 ------------
-
-Install nautilus in the retrieval environment:
 
 .. code-block:: bash
 
    pip install nautilus-sampler
 
-Checkpointing also uses ``h5py``, which is in ``requirements.txt``. nautilus is
-imported only inside the nautilus branch of ``retrieval_run.py``, so MCMC and
-MultiNest runs do not need it. The runner still imports emcee and PyMultiNest at
-module level, so these must also be importable for a nautilus run.
+Checkpointing also needs ``h5py`` (in ``requirements.txt``). nautilus is
+imported only in the nautilus branch of ``retrieval_run.py``, but the runner
+imports emcee and PyMultiNest at module level, so those must be importable
+too.
 
 Driver settings
 ---------------
 
-Copy an existing MultiNest driver and change the sampler block:
+Copy a MultiNest driver and change the sampler block:
 
 .. code-block:: python
 
@@ -61,12 +56,11 @@ Copy an existing MultiNest driver and change the sampler block:
 
    re_params = utils.Retrieval_params(samplemode=samplemode, ...)  # as before
 
-These values are the ``ModelConfig`` defaults except ``n_batch``, whose
-default ``None`` lets nautilus choose the smallest multiple of the number of
-MPI workers that is at least 100. MultiNest settings such as
-``n_live_points``, ``sampling_efficiency``, and ``evidence_tolerance`` are
-ignored in this mode. Set priors through ``Multinest_prior``, exactly as for
-MultiNest.
+These are the ``ModelConfig`` defaults, except ``n_batch``: its default
+``None`` lets nautilus pick the smallest multiple of the MPI worker count that
+is at least 100. MultiNest settings (``n_live_points``,
+``sampling_efficiency``, ``evidence_tolerance``) are ignored; priors are set
+through ``Multinest_prior`` as usual.
 
 .. list-table:: nautilus settings
    :header-rows: 1
@@ -75,50 +69,44 @@ MultiNest.
    * - Setting
      - Meaning
    * - ``n_batch``
-     - Points proposed and evaluated together before the sampler updates.
-       Use a multiple of the number of workers (MPI ranks minus one), for
-       example 255 or 510 on a 256-rank job, so no worker sits idle at the
-       end of a batch. Keep it well below ``n_live``: points in one batch all
-       come from the same bound.
+     - Points evaluated together before the sampler updates. Use a multiple
+       of the worker count (MPI ranks minus one), e.g. 255 or 510 on 256
+       ranks, so no worker idles. Keep it well below ``n_live``: one batch
+       comes from one bound.
    * - ``n_live``
-     - Points used to train each new bound. More live points give better
-       bounds in many dimensions at the cost of more likelihood calls. It is
-       not comparable with MultiNest's ``n_live_points``. 2000–3000 is a
-       reasonable starting point for about 30 parameters; increase it if
-       repeated runs disagree.
+     - Points used to train each bound. More gives better high-dimensional
+       bounds but more likelihood calls. Not comparable with MultiNest's
+       ``n_live_points``. Start with 2000–3000 for ~30 parameters; increase
+       if repeated runs disagree.
    * - ``n_networks``
-     - Number of neural networks combined in each bound. More networks give a
-       more reliable region but take longer to train.
+     - Networks per bound. More is more reliable but slower to train.
    * - ``f_live``
-     - Exploration stops once the live set is estimated to hold less than
-       this fraction of the evidence. ``0.01`` is a much stricter rule than
-       MultiNest's ``evidence_tolerance = 0.5``.
+     - Exploration stops when the live set holds less than this fraction of
+       the evidence. ``0.01`` is much stricter than MultiNest's
+       ``evidence_tolerance = 0.5``.
    * - ``n_eff``
-     - Sampling continues until the weighted posterior has this many
-       effective samples, counted after exploration points are discarded.
+     - Target effective sample size of the weighted posterior, counted after
+       discarding exploration points.
    * - ``discard_exploration``
-     - Drops points drawn from bounds that were later refined. Keep ``True``
-       for an unbiased posterior and evidence.
+     - Drops points from bounds that were later refined. Keep ``True`` for an
+       unbiased posterior and evidence.
 
-The log shows ``f_live`` decreasing during exploration and ``N_eff`` increasing
-during sampling when ``model.verbose`` is ``True``.
+With ``model.verbose = True`` the log shows ``f_live`` falling during
+exploration and ``N_eff`` rising during sampling.
 
 Running
 -------
-
-Launch the driver in the same way as an MCMC or MultiNest run:
 
 .. code-block:: bash
 
    export OMP_NUM_THREADS=1
    mpiexec -n 256 python my_nautilus_driver.py
 
-Do not use ``python -m mpi4py.futures``, although the nautilus documentation
-recommends it. Every Brewster rank must run the driver so that
-``settings.runargs`` and the shared-memory opacity arrays exist on every
-worker. The runner therefore uses the schwimmbad ``MPIPool``, as for MCMC.
-Rank 0 runs the sampler, applies the prior transform, and trains the
-networks; the other ranks evaluate ``lnlike``.
+Do not use ``python -m mpi4py.futures``, despite the nautilus documentation:
+every rank must run the driver so that ``settings.runargs`` and the
+shared-memory opacity arrays exist on every worker. The runner uses the
+schwimmbad ``MPIPool``, as for MCMC. Rank 0 runs the sampler, prior transform,
+and network training; the other ranks evaluate ``lnlike``.
 
 Checkpointing and outputs
 -------------------------
@@ -126,9 +114,9 @@ Checkpointing and outputs
 The sampler state is saved to ``<outdir><runname>_nautilus.h5`` after each
 shell during exploration and after each batch during sampling.
 
-* ``model.resume = True``: a new job with the same driver continues from the
-  file, so a long retrieval can be split over several queue jobs. Restarting
-  a finished run repeats no likelihood calls and rewrites the outputs.
+* ``model.resume = True``: a new job continues from the file, so a long
+  retrieval can span several queue jobs. Restarting a finished run repeats no
+  likelihood calls and rewrites the outputs.
 * ``model.resume = False``: the checkpoint is overwritten and the run starts
   from scratch.
 
@@ -178,27 +166,25 @@ Use the weighted samples for reported values:
    mean = np.sum(w * res["points"][:, i])
    std = np.sqrt(np.sum(w * (res["points"][:, i] - mean) ** 2))
 
-For corner plots, pass ``weights=w`` to ``corner`` or use
-``points_equal_weight``; the equal-weight resample is a degraded version of
-the weighted posterior. The post-processing templates in :doc:`postprocessing`
-do not yet read nautilus output.
+For corner plots, pass ``weights=w`` to ``corner``, or use
+``points_equal_weight`` (a degraded version of the weighted posterior). The
+templates in :doc:`postprocessing` do not yet read nautilus output.
 
 Caveats and validation status
 -----------------------------
 
-* nautilus reports ``log_z`` without an uncertainty. Use repeated runs before
-  comparing evidences.
-* For type-1 P–T profiles the smoothing term sits inside the likelihood for
-  both nested samplers, so ``log_z`` is not comparable with other P–T types.
-* An exception raised in ``lnlike`` on a worker leaves the MPI pool waiting
-  rather than stopping the job (schwimmbad behaviour, as for MCMC). If a job
-  stops progressing, look for a Python traceback in the log.
+* ``log_z`` has no reported uncertainty; use repeated runs before comparing
+  evidences.
+* For type-1 P–T profiles the smoothing term is inside the likelihood for both
+  nested samplers, so ``log_z`` is not comparable with other P–T types.
+* An exception in ``lnlike`` on a worker leaves the MPI pool waiting instead
+  of stopping the job (schwimmbad behaviour). If a job stalls, look for a
+  Python traceback in the log.
 * Network training on rank 0 grows with the number of parameters; check its
   cost in the first run's log.
 
-The implementation has been tested for identical parameter vectors and prior
-transforms between MultiNest and nautilus, and on an MPI toy problem with a
-known evidence, including resuming from a checkpoint. A full Brewster
-retrieval compared side by side with MultiNest on the same target (posteriors,
-``log_z``, number of likelihood calls, wall time) has **not** yet been done.
-Do that comparison before using nautilus for production retrievals.
+Tested: identical parameter vectors and prior transforms between MultiNest and
+nautilus, and an MPI toy problem with known evidence, including resuming from
+a checkpoint. **Not yet done:** a side-by-side full Brewster retrieval against
+MultiNest on the same target (posteriors, ``log_z``, likelihood calls, wall
+time). Do that comparison before using nautilus for production retrievals.

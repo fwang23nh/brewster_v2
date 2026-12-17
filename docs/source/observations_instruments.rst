@@ -1,21 +1,17 @@
 Preparing observations and instruments
 ======================================
 
-Brewster compares an instrument-processed emission spectrum with measured
-flux densities. Preparing the observations therefore requires both a data
-table and a description of the instrument response. This guide describes
-the current ``Instrument``, ``specops.proc_spec``, and likelihood paths.
-For the worked preparation steps, follow
-:doc:`Tutorial 3: Prepare instrument response files
-<tutorials/Brewster_v2_Tutorial_3_R_file_template>`. The notebook contains the
-unit-conversion, response-file construction, and multi-instrument examples.
-This page summarizes the input conventions and checks to apply to those examples.
+Brewster compares an instrument-processed model spectrum with measured flux
+densities, so you need a data table and an instrument-response (R) file.
+Worked examples (unit conversion, R-file construction, multiple instruments)
+are in :doc:`Tutorial 3: Prepare instrument response files
+<tutorials/Brewster_v2_Tutorial_3_R_file_template>`; this page lists the
+conventions and checks.
 
 Observation table and units
 ---------------------------
 
-Use a whitespace-separated text file with one measurement per row and three
-columns in this order:
+Whitespace-separated text, one measurement per row, three columns in this order:
 
 .. code-block:: text
 
@@ -24,31 +20,30 @@ columns in this order:
    1.12               1.25e-15          8.50e-17
    1.14               1.30e-15          9.00e-17
 
-The values above illustrate the format, not an atmospheric observation.
-Uncertainty is the one-standard-deviation error on flux density, not variance,
-inverse variance, signal-to-noise ratio, or an upper limit. Internally, the
-loaded ``obspec`` has shape ``(3, ndata)`` and Fortran-contiguous float64 storage.
-The standard likelihood assumes diagonal Gaussian measurement errors.
-Upper limits and covariance matrices have no input columns in this interface.
+(Illustrative values only.)
 
-Supply observed flux at the object's distance. Do not supply surface flux or
-normalize the spectrum to its peak unless you have explicitly adapted the
-model and likelihood for that convention. Absolute calibration affects the
-retrieved radius-to-distance scaling. Valid noisy measurements may have
-negative flux: do not clip them to zero. Require finite wavelengths, fluxes,
-and errors, with strictly positive errors and wavelengths.
+* Uncertainty is the 1σ error on flux density, not variance, inverse
+  variance, S/N, or an upper limit.
+* Internally ``obspec`` has shape ``(3, ndata)``, Fortran-contiguous float64.
+* The standard likelihood assumes diagonal Gaussian errors; there is no input
+  for upper limits or covariance matrices.
+* Supply observed flux at the object's distance, not surface flux or a
+  peak-normalized spectrum (unless you have adapted the model and likelihood).
+  Absolute calibration sets the retrieved radius-to-distance scaling.
+* Keep negative fluxes from noisy data; do not clip them to zero.
+* Wavelengths, fluxes, and errors must be finite; wavelengths and errors
+  strictly positive.
 
-Convert flux density units before passing arrays to Brewster. Jy measures flux
-per frequency; the required flux per wavelength depends on wavelength. Apply
-the conversion to both flux and uncertainty, using the actual input unit
-(Jy and microjanskys differ). Surface brightness is not source flux.
-See Tutorial 3 for conversion examples, and record original units and any
-calibration or extinction corrections.
+Convert flux units before passing arrays to Brewster. Jy is per frequency, so
+the per-wavelength conversion depends on wavelength; apply it to both flux and
+uncertainty, using the actual input unit (Jy vs µJy). Surface brightness is not
+source flux. Record the original units and any calibration or extinction
+corrections.
 
 The spectroscopic R file
 ------------------------
 
-For the recommended spectroscopy path, provide four columns:
+The recommended spectroscopy path uses four columns:
 
 .. list-table:: R-file columns
    :header-rows: 1
@@ -70,8 +65,7 @@ For the recommended spectroscopy path, provide four columns:
      - Scale flag
      - 0: no segment scale; positive integer: shared multiplicative-scale index.
 
-For example, a single spectroscopy segment with no nuisance parameters could
-use these rows alongside the illustrative observation table above:
+Example for one segment with no nuisance parameters, matching the table above:
 
 .. code-block:: text
 
@@ -80,143 +74,134 @@ use these rows alongside the illustrative observation table above:
    100     1.12             0                 0
    100     1.14             0                 0
 
-Use a resolution curve appropriate to the observation, not the opacity-table
-sampling resolution. Pixel spacing alone does not determine instrumental
-resolving power; the line-spread function and sampling per resolution element
-also matter. The R-file path uses a Gaussian kernel with
-:math:`\mathrm{FWHM}=\lambda/R` and :math:`\sigma=\mathrm{FWHM}/2.355`.
-It normalizes discrete kernel weights over the available model samples.
-For speed, each kernel is evaluated over model samples within
-:math:`\pm10\sigma` of the observed wavelength. The code falls back to the
-full model grid when it cannot show that the omitted tails are negligible,
-for example on sparse grids or when distant flux is very large.
-It is not a general measured line-spread-function interface or explicit
-integration over detector-bin edges. Check sensitivity to model sampling and
-edge coverage for the resolution and precision of your data.
+Use the observation's resolution curve, not the opacity-table sampling
+resolution. Pixel spacing alone does not set resolving power; the
+line-spread function and sampling per resolution element matter too.
 
-``Instrument.load_R_file`` first sorts the R file by wavelength. It then
-interpolates the resolving power linearly onto the observed wavelengths.
-The tolerance flag, scale flag, and optional convolution mode take the value
-of the *nearest* R-file row: categorical flags are never interpolated. A flag
-value that covers no observed point raises a warning naming that value.
-An R file with one row per observation, at matching wavelengths, is
-unchanged by this mapping and remains the clearest choice. With a sparser R
-file, each region boundary falls midway between neighbouring R-file rows, so
-place rows densely enough near boundaries and check the loaded
-``logf_flag`` and ``scales`` arrays against the observed wavelengths.
-Earlier versions used the flags row by row and required exactly one row per
-observation.
+Convolution uses a Gaussian kernel with :math:`\mathrm{FWHM}=\lambda/R` and
+:math:`\sigma=\mathrm{FWHM}/2.355`, with discrete weights normalized over the
+available model samples. Each kernel is evaluated within :math:`\pm10\sigma`
+of the observed wavelength, falling back to the full model grid when the
+omitted tails cannot be shown negligible (e.g. sparse grids or very large
+distant flux). It is not a general measured-LSF interface and does not
+integrate over detector-bin edges. Check sensitivity to model sampling and
+edge coverage for your data.
+
+``Instrument.load_R_file`` sorts the R file by wavelength and linearly
+interpolates R onto the observed wavelengths. The tolerance flag, scale flag,
+and optional convolution mode take the value of the *nearest* R-file row
+(flags are never interpolated). A flag value covering no observed point
+raises a warning.
+
+* Clearest choice: one R-file row per observation, at matching wavelengths
+  (the mapping then changes nothing).
+* With a sparser R file, region boundaries fall midway between neighbouring
+  rows. Place rows densely near boundaries and check the loaded ``logf_flag``
+  and ``scales`` arrays against the observed wavelengths.
+* Earlier versions applied flags row by row and required exactly one row per
+  observation.
 
 Mask and sort both tables together
 ----------------------------------
 
-Bad pixels, rejected channels, and wavelength cuts must be applied explicitly
-before constructing ``Instrument`` and ``ArgsGen``. Changing
-``wavelength_range`` sets model opacity coverage; it does not mask observations.
-Use the preparation workflow in Tutorial 3 with these checks:
+Apply bad-pixel masks, rejected channels, and wavelength cuts explicitly before
+constructing ``Instrument`` and ``ArgsGen``. ``wavelength_range`` sets model
+opacity coverage; it does not mask observations.
 
-* Confirm finite inputs, positive wavelengths and uncertainties, and positive
+* Check for finite inputs and positive wavelengths, uncertainties, and
   resolving powers.
-* Prefer equal row counts and matching wavelengths between observations and
-  the response table; otherwise check the nearest-row flag mapping above.
-* Apply quality masks, wavelength selections, and sorting to both tables
-  together; record why measurements were excluded.
-* Use nonnegative integer region flags. After removing entire regions, review
-  and consistently renumber positive IDs starting at 1.
+* Prefer equal row counts and matching wavelengths in both tables; otherwise
+  check the nearest-row flag mapping.
+* Apply masks, selections, and sorting to both tables together; record why
+  points were excluded.
+* Use nonnegative integer flags. After removing whole regions, renumber
+  positive IDs consistently from 1.
 
-For multiple instruments, concatenate the observation and response rows as
-matched pairs, then apply the same sorting permutation to both. Assign flags
-before sorting so that instrument membership is preserved. If instruments
-have duplicate wavelength centres, do not perturb wavelengths to make them
-unique or average measurements automatically. Decide how to handle overlaps
-and validate the resulting grid and instrument path separately.
+For multiple instruments, concatenate observation and response rows as
+matched pairs, assign flags, then apply one sorting permutation to both. For
+duplicate wavelength centres, do not perturb wavelengths or average
+automatically; decide how to handle overlaps and validate the result.
 
 Construct the instrument
 ------------------------
 
-Follow Tutorial 3 to prepare and save the R file, then construct
-``Instrument`` before ``Retrieval_params``. Pass the same instrument and
-observation arrays to ``ArgsGen``. Tutorial 1 in :doc:`tutorials` introduces
-these configuration objects; :doc:`first_retrieval` shows their use in a run.
-Check that the loaded resolution and flag arrays match the observation grid,
-and keep the final observation/R-file pair together.
+Construct ``Instrument`` (from the R file prepared in Tutorial 3) before
+``Retrieval_params``, and pass the same instrument and observation arrays to
+``ArgsGen``. See Tutorial 1 in :doc:`tutorials` for these objects and
+:doc:`first_retrieval` for a full run. Check that the loaded resolution and
+flag arrays match the observation grid, and keep the final observation/R-file
+pair together.
 
-Choose model wavelength coverage wide enough for every measurement, the
-convolution kernels, and allowed wavelength shifts. A kernel cut off at a
-model boundary is renormalized over the available samples; this can return
-finite but biased edge values. Check the actual loaded opacity coverage and
-repeat representative spectra with wider coverage where tables permit it.
+Model wavelength coverage must span every measurement plus the convolution
+kernels and allowed wavelength shifts. A kernel truncated at the model
+boundary is renormalized, giving finite but biased edge values. Check the
+loaded opacity coverage and, where tables permit, compare with wider coverage.
 
 Nuisance parameters and processing switches
 -------------------------------------------
 
-* Tolerance flag ``j > 0`` identifies ``tolerance_parameter_j`` when
-  ``do_fudge=1``. Its value is base-10 log **additive flux variance**, so the
-  likelihood uses :math:`s_i=\sigma_i^2+10^{t_j}`. This is neither a fractional
-  error nor a multiplier on the quoted uncertainty. Flag 0 leaves the quoted
-  variance unchanged. With ``do_fudge=0``, all tolerance flags are inactive.
-* Scale flag ``j > 0`` creates ``scalej``. With ``do_scales=True`` on the
-  R-file convolution path, it multiplies the model flux in those rows.
-  Flag 0 leaves that segment unscaled. Anchor a reference segment at flag 0
-  when fitting relative calibration, since free scales can be degenerate with
-  the overall ``r2d2`` normalization.
-* Use consecutive positive IDs starting at 1. Parameter generation uses the
-  maximum flag value, so gaps can create unused parameters. Repeated IDs share
-  one parameter. The current MCMC tolerance-prior check identifies wavelength
-  blocks; use distinct tolerance IDs for separate contiguous instrument
-  regions and inspect the prior mapping for overlapping or disjoint segments.
-* ``vrad=False`` selects ``dlambda``, an additive shift in micrometres.
-  ``vrad=True`` selects ``vrad`` in km s\ :sup:`-1`, applied through
-  :math:`\Delta\lambda=\lambda v/(3\times10^5)`. Positive values shift the model
-  to longer wavelengths. ``vsini=True`` adds rotational broadening in
-  km s\ :sup:`-1`. Document the data's wavelength reference frame and any
-  corrections already applied; these settings do not perform those corrections.
-* ``ModelConfig.do_shift=False`` disables both wavelength shifting and
+* **Tolerance:** flag ``j > 0`` maps to ``tolerance_parameter_j`` when
+  ``do_fudge=1``. Its value is the base-10 log of **additive flux variance**:
+  :math:`s_i=\sigma_i^2+10^{t_j}`. It is neither a fractional error nor a
+  multiplier on the quoted uncertainty. Flag 0, or ``do_fudge=0``, leaves the
+  quoted variance unchanged.
+* **Scale:** flag ``j > 0`` creates ``scalej``. With ``do_scales=True`` on the
+  R-file path it multiplies the model flux in those rows; flag 0 is unscaled.
+  Keep a reference segment at flag 0, since free scales are degenerate with
+  ``r2d2``.
+* **Flag numbering:** use consecutive positive IDs from 1. Parameters are
+  generated up to the maximum flag, so gaps create unused parameters; repeated
+  IDs share one parameter. The MCMC tolerance-prior check identifies
+  wavelength blocks, so use distinct tolerance IDs for separate contiguous
+  instrument regions and inspect the prior mapping for overlapping or
+  disjoint segments.
+* **Wavelength shift:** ``vrad=False`` gives ``dlambda``, an additive shift in
+  micrometres. ``vrad=True`` gives ``vrad`` in km s\ :sup:`-1`, with
+  :math:`\Delta\lambda=\lambda v/(3\times10^5)`. Positive values shift the
+  model redward. ``vsini=True`` adds rotational broadening in
+  km s\ :sup:`-1`. These do not correct the data's reference frame; document
+  any corrections already applied.
+* **Switches:** ``ModelConfig.do_shift=False`` disables both shifting and
   rotational broadening in ``proc_spec``. ``do_conv=False`` returns the native
-  model grid and skips R-file segment scaling. It is useful for inspecting a
-  model, but is not a general way to compare an unconvolved model with the
-  observed-grid likelihood. Disable unneeded parameter creation as well as
-  processing where the configuration allows it, and inspect the parameter list.
+  model grid and skips R-file scaling; use it for inspection, not for
+  comparison with the observed-grid likelihood. Where possible, disable
+  unneeded parameters too, and inspect the parameter list.
 
 Special paths and current limitations
 -------------------------------------
 
-An optional fifth R-file column selects convolution mode: ``0`` uses
-spectroscopic resolving power; ``1`` interprets the first column as a full
-bandwidth in micrometres. Only these two mode values have implemented branches.
-The bandwidth branch currently takes an arithmetic mean of model samples in
-the requested interval. It does not use a filter throughput curve, photon
-weighting, or a photometric calibration convention. Consequently, do not
-treat it as validated synthetic broadband photometry or assume that a band
-centre and width are sufficient for your measurements. Test this approximation
-against the actual observation response before using it scientifically.
-Tutorial 3 illustrates this input format, but does not establish its accuracy
-for an arbitrary instrument.
+**Bandwidth mode.** An optional fifth R-file column selects convolution mode:
+``0`` = resolving power; ``1`` = first column is a full bandwidth in
+micrometres. No other values are implemented. Mode 1 takes an arithmetic mean
+of model samples in the interval, with no filter throughput, photon weighting,
+or photometric calibration convention. It is not validated synthetic
+photometry; test it against the real response before scientific use.
+Tutorial 3 shows the format but does not establish its accuracy.
 
-The legacy non-``None`` ``fwhm`` path also needs care. In ``proc_spec`` it calls
+**Legacy** ``fwhm`` **path.** A non-``None`` ``fwhm`` makes ``proc_spec`` call
 the Fortran ``prism`` routine, where the width is a multiple of the local
-observation spacing, rather than a constant FWHM in micrometres. The routine
-uses centred spacings internally and copies neighbouring spacings at the
-endpoints, and also limits the kernel to a :math:`\pm10\sigma` window. Its
-likelihood now uses every observed point, as the R-file path does; earlier
-versions used only every third point, ``[::3]``, so likelihood values and
-evidences from older ``fwhm`` runs are not directly comparable. Use the same ``fwhm`` setting in ``Instrument`` and ``Retrieval_params`` when
-adapting a legacy setup. Prefer an explicit calibrated R file for new
-spectroscopic inputs rather than interpreting ``fwhm`` from its name.
+observation spacing, not a constant FWHM in micrometres. It uses centred
+spacings (copying neighbours at the endpoints) and a :math:`\pm10\sigma`
+window. Its likelihood now uses every observed point; earlier versions used
+every third point (``[::3]``), so likelihoods and evidences from older
+``fwhm`` runs are not directly comparable. Use the same ``fwhm`` in
+``Instrument`` and ``Retrieval_params``. Prefer a calibrated R file for new
+spectroscopic inputs.
 
 Before launching a sampler
 --------------------------
 
-If the model spectrum contains any NaN, for example from layers far outside
-the opacity-table temperatures, both convolution paths return NaN at every
-observed point at once, and the likelihood rejects the proposal. Frequent
-rejections of this kind point to a forward-model or prior problem to
-investigate, not to an instrument setting.
+Any NaN in the model spectrum (e.g. from layers far outside the opacity-table
+temperatures) makes both convolution paths return NaN at every observed point,
+and the likelihood rejects the proposal. Frequent rejections indicate a
+forward-model or prior problem, not an instrument setting.
 
-Plot the data and uncertainties, check the R curve and region boundaries,
-and evaluate an instrument-processed model on the prepared grid. Inspect
-residuals at joins and coverage edges, check flux units and wavelength shifts,
-and compare model sampling against the instrument resolution. Finite output
-alone does not establish a correct response model. Keep the original data,
-quality mask, preparation choices, units, instrument-response provenance,
-and final observation/R-file pair with the run configuration.
+Then:
+
+* Plot the data, uncertainties, R curve, and region boundaries.
+* Evaluate an instrument-processed model on the prepared grid; inspect
+  residuals at joins and coverage edges, flux units, and wavelength shifts.
+* Compare model sampling with instrument resolution. Finite output alone does
+  not prove the response model is correct.
+* Keep the original data, mask, preparation choices, units, response
+  provenance, and final observation/R-file pair with the run configuration.

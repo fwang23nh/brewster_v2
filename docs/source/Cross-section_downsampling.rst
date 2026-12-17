@@ -1,23 +1,21 @@
 Cross-section downsampling
 ==========================
 
-High-resolution molecular cross sections can be resampled onto a smaller,
-nearly constant-resolving-power wavenumber grid before loading them into
-Brewster. This reduces the spectral dimension of the opacity tables while
-retaining the supplied pressure and temperature grid.
+Resample high-resolution molecular cross sections onto a smaller, nearly
+constant-resolving-power wavenumber grid before loading them into Brewster.
+The pressure and temperature grid is unchanged.
 
-Two reference notebooks demonstrate the workflow from text files to an HDF5
-table, followed by checks and cross-section plots:
+Two reference notebooks go from text files to an HDF5 table, with checks and
+plots:
 
 * :download:`Example_constant_R_downsampling_binning.ipynb
   <tutorials/Example_constant_R_downsampling_binning.ipynb>` uses nearest-neighbour sampling.
 * :download:`Example_constant_R_linear_interp.ipynb
   <tutorials/Example_constant_R_linear_interp.ipynb>` interpolates at new grid points.
 
-These examples prepare molecular line cross sections. They do not generate
-line lists, replace CIA or cloud opacity tables, or convolve the emergent
-spectrum with an instrument response. For opacity selection in a model, see
-:doc:`model_components/opacities`.
+They handle molecular line cross sections only: no line-list generation, CIA
+or cloud tables, or instrument convolution. For opacity selection in a model,
+see :doc:`model_components/opacities`.
 
 Choose the resampling method
 ----------------------------
@@ -42,24 +40,21 @@ Choose the resampling method
      - Requires the source to cover every requested target point.
      - Restricts the output to the overlap of source and requested ranges.
 
-Use nearest-neighbour sampling to retain an existing source cross-section value
-at each target location. Use linear interpolation to estimate the value between
-adjacent source points. Neither method averages over a bin or guarantees
-conservation of integrated cross section, flux, or transmission. Both can miss
-narrow features when the target grid is too coarse. Compare the final
-instrument-processed spectrum against a finer-opacity calculation before
-selecting a production resolution.
+Nearest-neighbour sampling keeps an existing source value at each target;
+linear interpolation estimates values between source points. Neither averages
+over a bin or conserves integrated cross section, flux, or transmission.
+Before choosing a production resolution, compare the instrument-processed
+spectrum against a finer-opacity calculation.
 
-The filename ``Example_constant_R_downsampling_binning.ipynb`` is retained,
-but its current implementation performs nearest-neighbour sampling.
+Despite its filename, ``Example_constant_R_downsampling_binning.ipynb``
+performs nearest-neighbour sampling, not binning.
 
 Inputs and configuration
 ------------------------
 
-Run either notebook with NumPy, Matplotlib, h5py, and Jupyter available. The
-cross-section text files must already exist. The examples use CO from ExoMol,
-the Li2015 line list, the ``12C-16O`` isotopologue, and H2–He broadening.
-These are example settings; change them to match your source files.
+Requires NumPy, Matplotlib, h5py, and Jupyter, and existing cross-section text
+files. The example settings (change them to match your files) are CO from
+ExoMol, line list Li2015, isotopologue ``12C-16O``, H2–He broadening.
 
 Each text file has at least two columns:
 
@@ -67,11 +62,10 @@ Each text file has at least two columns:
 
    wavenumber_cm^-1    linear_cross_section
 
-Confirm the cross-section units from the source data before processing. Both
-notebooks label their values as cm² per molecule. Neither notebook
-converts cross-section units during resampling.
+Confirm the source units: both notebooks label values as cm² per molecule and
+do no unit conversion.
 
-The path builder expects the following directory and filename pattern:
+Expected directory and filename pattern:
 
 .. code-block:: text
 
@@ -79,13 +73,12 @@ The path builder expects the following directory and filename pattern:
      CO  ~  (12C-16O)/ExoMol/Li2015/
        CO_T500.0K_log_P0.0_H2-He_sigma.txt
 
-This example is for 500 K and 1 bar. The filename contains ``np.log10(pressure)``;
-it does not contain pressure in bar directly. For ``isotope = "default"``,
-the species directory is simply ``CO``. Use the notebook's
-``cross_section_path`` function to inspect expected paths rather than guessing
-the formatting of non-integer log pressures.
+This is 500 K and 1 bar: the filename contains ``np.log10(pressure)``, not
+pressure in bar. For ``isotope = "default"`` the species directory is just
+``CO``. Use the notebook's ``cross_section_path`` function to check paths
+rather than guessing the formatting of non-integer log pressures.
 
-Edit the configuration cell before running the processing cells:
+Edit the configuration cell before processing:
 
 .. code-block:: python
 
@@ -102,28 +95,30 @@ Edit the configuration cell before running the processing cells:
    input_root = Path("/path/to/output_0.01_delta_nu")
 
 Keep the notebook imports, including ``from pathlib import Path``. Set
-``pressures`` in bar and ``temperatures`` in K to the grid actually available
-on disk. The example uses 14 pressures from :math:`10^{-4}` to 300 bar and
-27 temperatures from 75 to 4000 K: 378 input files per species. No pressure or
-temperature resampling is performed by these notebooks.
+``pressures`` (bar) and ``temperatures`` (K) to the grid on disk; the example
+has 14 pressures from :math:`10^{-4}` to 300 bar and 27 temperatures from 75 to
+4000 K (378 files per species). The notebooks do not resample pressure or
+temperature.
 
-The nearest-neighbour notebook derives ``output_nearest_neighbor_R10000``
-from ``target_R``.
-The interpolation notebook instead hard-codes ``output_uniform_R10000``;
-update that directory name when changing resolution. Set ``hdf5_file`` after
-changing ``output_root`` so it points into the intended output directory.
-Use separate output directories for different methods and configurations:
-text outputs and HDF5 files are overwritten when rerun.
+Output directories:
+
+* The nearest-neighbour notebook derives ``output_nearest_neighbor_R10000``
+  from ``target_R``.
+* The interpolation notebook hard-codes ``output_uniform_R10000``; update it
+  when changing resolution.
+* Set ``hdf5_file`` after changing ``output_root``.
+* Use separate directories per method and configuration: reruns overwrite text
+  and HDF5 outputs.
 
 Constant-resolution grids
 -------------------------
 
-Write wavenumber as :math:`\tilde\nu` in cm\ :sup:`-1`. The wavelength in
-micrometres is :math:`\lambda = 10^4/\tilde\nu`. Resolving-power notation
+Wavenumber :math:`\tilde\nu` is in cm\ :sup:`-1`; wavelength in micrometres is
+:math:`\lambda = 10^4/\tilde\nu`. Here
 :math:`R \simeq \tilde\nu/\Delta\tilde\nu \simeq \lambda/\Delta\lambda`
-here describes opacity sampling, not an instrumental line-spread function.
+describes opacity sampling, not an instrumental line-spread function.
 
-The nearest-neighbour notebook defines target points as
+The nearest-neighbour notebook uses
 
 .. math::
 
@@ -131,10 +126,10 @@ The nearest-neighbour notebook defines target points as
    N = \left\lfloor R\ln(\tilde\nu_{\max}/\tilde\nu_{\min})\right\rfloor,
    \qquad k=0,\ldots,N-1.
 
-Thus :math:`\Delta\ln\tilde\nu=1/R`; the grid retains the former bin-centre
-locations, but no bin edges or bin averages are used. The first and last target
-points lie inside the requested limits. The forward-spacing ratio is
-:math:`[\exp(1/R)-1]^{-1}`, approximately the requested :math:`R`.
+So :math:`\Delta\ln\tilde\nu=1/R`: the former bin-centre locations, without bin
+edges or averages. The first and last points lie inside the requested limits.
+The forward-spacing ratio is :math:`[\exp(1/R)-1]^{-1}`, approximately
+:math:`R`.
 
 For each target point, ``nearest_neighbor_sample`` selects
 
@@ -144,34 +139,29 @@ For each target point, ``nearest_neighbor_sample`` selects
        |\tilde\nu_i^{\rm source}-\tilde\nu_k|,
    \qquad \sigma_k^{\rm out}=\sigma_{i_k}^{\rm source}.
 
-``np.searchsorted`` finds the bracketing source indices. The function compares
-their absolute wavenumber distances and copies the closer cross section;
-an exact tie selects the lower-wavenumber point. An exact source-grid match
-returns that point's value. Targets outside the source range raise an error.
-The output stores the **target wavenumbers**, not the selected source
-coordinates, alongside the copied cross sections.
+* ``np.searchsorted`` finds the bracketing source indices; the closer one in
+  wavenumber is copied. An exact tie selects the lower wavenumber; an exact
+  match returns that point.
+* Targets outside the source range raise an error.
+* The output stores the **target wavenumbers**, not the selected source
+  coordinates.
+* Distance is in wavenumber, not wavelength; because
+  :math:`\lambda=10^4/\tilde\nu` is nonlinear, the two can disagree.
 
-Distance is measured in wavenumber, not wavelength. Because
-:math:`\lambda=10^4/\tilde\nu` is nonlinear, the nearest point in wavelength
-need not be the nearest point in wavenumber. The guide follows the notebook's
-wavenumber convention.
-
-The interpolation notebook uses a slightly different grid:
+The interpolation notebook uses a different grid:
 
 .. math::
 
    \tilde\nu_k = \tilde\nu_{\min}(1+1/R)^k.
 
-Its forward-spacing ratio :math:`\tilde\nu_k/(\tilde\nu_{k+1}-\tilde\nu_k)`
-is exactly :math:`R` mathematically. ``np.interp`` interpolates linear cross
-sections against linear wavenumber; the logarithmic grid does not imply
-logarithmic interpolation of cross sections.
+Its forward-spacing ratio :math:`\tilde\nu_k/(\tilde\nu_{k+1}-\tilde\nu_k)` is
+exactly :math:`R`. ``np.interp`` interpolates linear cross sections in linear
+wavenumber; the logarithmic grid does not imply logarithmic interpolation.
 
-At the default limits and :math:`R=10{,}000`, nearest-neighbour sampling uses
-36,888 target points;
-interpolation produces 36,891 points when the source covers the full requested
-range. Their coordinates are different even at the same nominal resolution.
-Do not mix the two grids across species in a Brewster opacity set.
+At the default limits and :math:`R=10{,}000`, nearest-neighbour sampling gives
+36,888 points and interpolation 36,891 (if the source covers the full range),
+with different coordinates. Do not mix the two grids across species in a
+Brewster opacity set.
 
 Process the full grid
 ---------------------
@@ -186,8 +176,8 @@ In the nearest-neighbour notebook, run the function-definition cells, then:
        raise RuntimeError("Stop: the sampled pressure-temperature grid is incomplete.")
    write_hdf5()
 
-The notebook already includes this completeness check. For interpolation, use
-the same explicit check between processing and HDF5 creation:
+The interpolation notebook calls ``write_hdf5`` in a later cell without this
+guard; add it yourself:
 
 .. code-block:: python
 
@@ -197,22 +187,21 @@ the same explicit check between processing and HDF5 creation:
        raise RuntimeError("Stop: the interpolated pressure-temperature grid is incomplete.")
    write_hdf5()
 
-The interpolation notebook currently prints counts and calls ``write_hdf5``
-in a later cell without this guard. Its HDF5 reader rejects missing files and
-inconsistent grids, but files left over from an earlier run could otherwise
-be included. Resolve every missing or failed input before packaging the table.
+Its HDF5 reader rejects missing files and inconsistent grids, but leftover
+files from an earlier run could be included. Resolve every missing or failed
+input before packaging.
 
-Before processing, check that input wavenumbers and cross sections are finite,
-wavenumbers are positive and unique, and cross sections are nonnegative.
-Both notebooks sort wavenumbers; only the nearest-neighbour reader explicitly rejects
-duplicate coordinates. For interpolation, differing source coverage can produce
-different output grids at different pressures or temperatures. Use a common
-supported interval and verify the actual output bounds.
+Before processing, check that inputs are finite, wavenumbers are positive and
+unique, and cross sections are nonnegative. Both notebooks sort wavenumbers;
+only the nearest-neighbour reader rejects duplicates. With interpolation,
+differing source coverage can give different output grids at different
+pressures or temperatures: use a common supported interval and check the
+actual output bounds.
 
 HDF5 layout and units
 ---------------------
 
-Both notebooks write one group, normally ``12C-16O`` for this example, containing:
+Both notebooks write one group (``12C-16O`` here) containing:
 
 .. list-table::
    :header-rows: 1
@@ -233,32 +222,32 @@ Both notebooks write one group, normally ``12C-16O`` for this example, containin
      - ``(npressure, ntemperature, nnu)``
      - Base-10 logarithm of cross section, float32, gzip compressed.
 
-Group attributes record source database, line list, broadening, version, and
+Group attributes record database, line list, broadening, version, and
 modification date. The nearest-neighbour notebook also records
-``Downsampling = "nearest-neighbour sampling"`` and ``Resolving power``;
-record equivalent provenance for interpolation outputs.
+``Downsampling = "nearest-neighbour sampling"`` and ``Resolving power``; add
+equivalent provenance for interpolation outputs.
 
 Both writers apply ``np.log10(np.clip(sigma_file, 1e-250, None))``. The floor
-allows zero values to be represented in logarithmic storage, but also masks
-negative cross sections. Validate the linear inputs first and record the floor;
-it is a storage convention, not a measured opacity continuum.
+lets zeros be stored in log form but also masks negative values. Validate the
+linear inputs first and record the floor; it is a storage convention, not an
+opacity continuum.
 
 .. important::
 
-   The input cross sections must be in cm² per molecule. The current ``utils.get_opacities`` HDF5 branch reads log cross sections
-   without inspecting the units attribute or converting their values.
-   ``gas_opacity_mod.f90`` then applies the cm²-to-m² factor of :math:`10^{-4}`
-   in the optical-depth calculation. This path therefore expects values in
-   cm² per absorbing particle, despite an m² comment in the Python loader.
-   If input values are actually in m², convert them to cm² before packaging
-   for this path (:math:`\log_{10}\sigma_{\rm cm^2}
-   = \log_{10}\sigma_{\rm m^2}+4`).
+   ``utils.get_opacities`` reads the units of HDF5 tables from the group
+   attribute ``log_sigma_units`` and/or the ``Units`` attribute of
+   ``log(sigma)``. It accepts only ``log10(sigma/cm^2)`` (used as is) or
+   ``log10(sigma/m^2)`` (+4 added), ignoring spaces and case, and raises an
+   error if the units are missing, unrecognised, or conflicting. Both
+   notebooks write ``Units = "log10(sigma/cm^2)"`` (cross section per
+   molecule). If your source files are not in cm², convert them or change
+   the attribute to match.
 
 Inspect and plot the result
 ---------------------------
 
 After setting ``hdf5_file`` and ``group_name`` as in the notebook, inspect the
-stored axes and one pressure-temperature slice:
+axes and one pressure-temperature slice:
 
 .. code-block:: python
 
@@ -305,39 +294,35 @@ stored axes and one pressure-temperature slice:
    fig.tight_layout()
    plt.show()
 
-This plot assumes confirmed cm²-per-molecule values. Selection uses the nearest
-stored pressure in log pressure and nearest stored temperature; it does not
-interpolate in either variable. Print the selected values to avoid mistaking
-them for an exact requested state. The ``np.gradient`` resolution diagnostic
-uses central differences internally and one-sided differences at the endpoints,
-so small deviations from ``target_R`` are expected.
+The plot assumes cm² per molecule. The slice is the nearest stored pressure
+(in log P) and temperature, without interpolation; the printed values show
+which state was used. ``np.gradient`` uses one-sided differences at the
+endpoints, so small deviations from ``target_R`` are expected.
 
 Before use in a retrieval
 -------------------------
 
-* Check all pressure-temperature slices for finite values, not just the plotted
-  slice, and compare representative resampled cross sections with their sources.
-  For nearest-neighbour sampling, verify that selected values match the closest
-  source points in wavenumber, including endpoints and ties. Inspect narrow
-  peaks for features missed by the coarser grid.
+* Check every pressure-temperature slice for finite values and compare
+  representative resampled cross sections with their sources. For
+  nearest-neighbour sampling, verify endpoints and ties. Inspect narrow peaks
+  for features the coarser grid missed.
 * Use the same method, spectral limits, and resolving power for all species.
-  Brewster's HDF5 loader requires exactly matching wavenumber and temperature
-  grids across species. Merely using the same ``target_R`` is insufficient.
-* Point the gas manifest at the actual HDF5 filenames, preserving gas identifiers
-  and metadata. The example produces ``12C-16O.hdf5``, which will not match an
-  existing manifest entry of ``CO.hdf5`` without updating the filename mapping.
-  Set ``ModelConfig.xpath`` and ``ModelConfig.xlist`` as described in
+  The HDF5 loader requires exactly matching wavenumber and temperature grids
+  across species; the same ``target_R`` alone is not enough.
+* Point the gas manifest at the actual HDF5 filenames, keeping gas identifiers
+  and metadata. The example writes ``12C-16O.hdf5``, which does not match an
+  existing ``CO.hdf5`` entry until the mapping is updated. Set
+  ``ModelConfig.xpath`` and ``ModelConfig.xlist`` as in
   :doc:`model_components/opacities`.
-* The group lookup accepts a matching species name, ignoring case, or a single
-  top-level group. Thus a single ``12C-16O`` group can serve the ``co`` entry;
-  multiple unmatched groups are ambiguous.
-* Keep the atmospheric pressure and temperature range within the supported
-  tables and inspect actual spectral coverage. The current HDF5 pressure
-  interpolation permits extrapolation; a completed load does not prove that
-  the atmosphere lies inside the input grid.
-* Compare forward-model spectra at fixed atmospheric parameters with a finer
-  opacity set, using the same line data and broadening. Assess the differences
-  after the same instrumental processing used for the observations.
+* The loader finds the group by species name (case-insensitive) or, failing
+  that, a single top-level group. A lone ``12C-16O`` group can therefore serve
+  the ``co`` entry; several unmatched groups raise an error.
+* Keep the atmosphere within the tabulated pressure and temperature range and
+  check spectral coverage. HDF5 pressure interpolation extrapolates silently,
+  so a successful load does not prove the atmosphere is inside the grid.
+* Compare forward-model spectra at fixed parameters against a finer opacity set
+  with the same line data and broadening, after the same instrumental
+  processing as the observations.
 
-Keep the original high-resolution inputs and record the method, actual grids,
-units, floor, and provenance alongside each generated opacity set.
+Keep the original high-resolution inputs, and record the method, grids, units,
+floor, and provenance with each generated opacity set.

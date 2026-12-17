@@ -11,10 +11,10 @@ Brewster v2
    :width: 360px
    :align: center
 
-Brewster v2 is a spectral inversion and retrieval framework for emission
-spectra of brown dwarfs and giant planets. It combines a layered atmosphere,
-gas and cloud opacity, radiative transfer, instrumental processing, and
-Bayesian inference in one configurable workflow.
+Brewster v2 is a retrieval framework for emission spectra of brown dwarfs
+and giant planets: layered atmosphere, gas and cloud opacity, radiative
+transfer, instrumental processing, and Bayesian inference in one
+configurable workflow.
 
 .. toctree::
    :maxdepth: 1
