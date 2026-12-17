@@ -96,8 +96,9 @@ choosing ``gaslistR30K.dat`` does not make the observed spectrum R=30,000.
 
 .. note::
 
-   ``gaslistR10K_old.dat`` and ``gaslistRox.dat`` are separate manifests, not
-   aliases for ``gaslistR10K.dat``. For reproducibility, record the exact
+   ``gaslistR10K_old.dat`` is a separate manifest, used by
+   ``check_brewster.py``, not an alias for ``gaslistR10K.dat``. The older
+   ``gaslistRox.dat`` manifest has been removed. For reproducibility, record the exact
    manifest, opacity filenames, and alkali option used by a run. The
    ``malk`` setting can substitute K and Na filenames: 0 leaves the selected
    filenames unchanged, 1 selects ``K_Mike_``/``Na_Mike_`` substitutions,
