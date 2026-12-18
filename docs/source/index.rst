@@ -24,12 +24,7 @@ configurable workflow.
    installation
    quickstart
    retrieval_workflow
-   observations_instruments
-   first_retrieval
    model_components/index
-   priors_likelihood
-   running_restarting_monitoring
-   nautilus
    tutorials
    Cross-section_downsampling
    postprocessing

@@ -6,12 +6,14 @@ constant-resolving-power wavenumber grid before loading them into Brewster.
 The pressure and temperature grid is unchanged.
 
 Two reference notebooks go from text files to an HDF5 table, with checks and
-plots:
+plots. The first uses nearest-neighbour sampling; the second interpolates at
+new grid points:
 
-* :download:`Example_constant_R_downsampling_binning.ipynb
-  <tutorials/Example_constant_R_downsampling_binning.ipynb>` uses nearest-neighbour sampling.
-* :download:`Example_constant_R_linear_interp.ipynb
-  <tutorials/Example_constant_R_linear_interp.ipynb>` interpolates at new grid points.
+.. toctree::
+   :maxdepth: 1
+
+   Nearest-neighbour sampling <tutorials/Example_constant_R_downsampling_binning.ipynb>
+   Linear interpolation <tutorials/Example_constant_R_linear_interp.ipynb>
 
 They handle molecular line cross sections only: no line-list generation, CIA
 or cloud tables, or instrument convolution. For opacity selection in a model,

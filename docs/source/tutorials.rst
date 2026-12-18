@@ -39,14 +39,6 @@ Worked notebooks
    Tutorial 9: Inspect gas opacity tables <tutorials/Brewster_v2_Tutorial_9_Gas_Opacity.ipynb>
    Tutorial 10: Compute and downsample an isotopologue opacity table <tutorials/Brewster_v2_Tutorial_10_Isotopologue_Opacity.ipynb>
 
-Cross-section resampling examples
----------------------------------
-
-.. toctree::
-   :maxdepth: 1
-
-   Nearest-neighbour sampling <tutorials/Example_constant_R_downsampling_binning.ipynb>
-   Linear interpolation <tutorials/Example_constant_R_linear_interp.ipynb>
-
-For posteriors of bolometric luminosity, effective temperature, radius, and
-mass, see :doc:`postprocessing`.
+For the nearest-neighbour and linear-interpolation cross-section resampling
+notebooks, see :doc:`Cross-section_downsampling`. For posteriors of bolometric
+luminosity, effective temperature, radius, and mass, see :doc:`postprocessing`.

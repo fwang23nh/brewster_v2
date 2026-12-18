@@ -1,7 +1,22 @@
 Retrieval workflow
 ==================
 
-For a complete worked example on Gliese 570D, see :doc:`first_retrieval`.
+In practice a retrieval needs two things from you: the observation and its R
+file (:doc:`observations_instruments`), and a driver script that sets up and
+starts the run (:doc:`driver_setup`). This page outlines the steps behind
+them; the pages below cover them in detail. For a complete worked example on
+Gliese 570D, see :doc:`first_retrieval`.
+
+.. toctree::
+   :maxdepth: 1
+   :titlesonly:
+
+   observations_instruments
+   driver_setup
+   priors_likelihood
+   nautilus
+   running_restarting_monitoring
+   first_retrieval
 
 1. Choose the model
 -------------------

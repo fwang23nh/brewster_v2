@@ -193,9 +193,5 @@ separately.
 CH4 Rayleigh scattering and H2–CH4 CIA are added only for a gas recognised as
 the main methane isotopologue: ``ch4``, ``12ch4``, or ``12C1H4``
 (case-insensitive, optional ``iso_`` prefix). Minor isotopologues such as
-``iso_13ch4`` or ``iso_12ch3D`` do not count. Setup warns if no gas matches
-but a name contains C and H (the opacities are then omitted), or if several
-match. Before December 2026 the names reached Fortran incorrectly and these
-CH4 terms were never included; the effect on the ``check_brewster`` T-dwarf
-benchmark is below 0.02%, but can matter for methane-rich atmospheres. For
-abundance profiles see :doc:`gases`.
+``iso_13ch4`` or ``iso_12ch3D`` do not count. For abundance profiles see
+:doc:`gases`.
