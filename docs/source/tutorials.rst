@@ -14,9 +14,9 @@ Before running a notebook
 
 Use a fresh kernel, run cells in order, and edit local paths first. The
 documentation build does not execute notebooks, so displayed outputs may come
-from earlier runs and do not validate the current code. Tutorials 4 and 4.5
-show code only; outputs will be added once their example retrievals are rerun
-with the current version.
+from earlier runs and do not validate the current code. Tutorial 4 shows code
+only; its outputs will be added once its example retrieval is rerun with the
+current version.
 
 For a first end-to-end run, start with :doc:`quickstart` and
 :doc:`first_retrieval`.
