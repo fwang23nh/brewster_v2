@@ -171,14 +171,24 @@ uses a combined three-alkali parameter. H-minus bound-free and free-free
 opacity is controlled separately by ``do_bff`` and the chemical-equilibrium
 support table loaded by :class:`utils.ModelConfig`.
 
-With ``do_bff=1``, H, H-minus, and electron fractions are added to the trace
-VMRs and H2 and He share the remainder. In very hot layers (H2 largely
-dissociated) the sum can exceed one. The forward model then prints the layer
-and fractions and stops with ``Brewster forward model: gas fractions sum to
-more than 1`` rather than continue with negative H2/He fractions and a wrong
-mean molecular weight; in a retrieval this ends the job. It means the profile
-is outside the regime of the bound-free/free-free treatment: review the P–T
-priors rather than suppress the check.
+With ``do_bff=1``, the electron, H, H-minus, H2, and He fractions are all read
+from the chemical-equilibrium table: at its solar-metallicity grid point for
+free chemistry (``chemeq=0``), or at the retrieved metallicity and C/O with
+``chemeq=1``. In each layer the forward model scales these five together so
+that they fill what the retrieved trace gases leave, ``1 - sum(trace VMRs)``.
+The fractions therefore sum to one and the mean molecular weight stays
+positive, also in very hot layers where H2 is largely dissociated, and the
+H2/He ratio follows the table rather than a fixed split. If the trace gases
+alone reach one in a layer, nothing is left: the forward model sets the five
+fractions to zero and ``modelspec`` returns a NaN spectrum, so the likelihood
+rejects the sample.
+
+Runargs pickled before this change carry only the electron, H, and H-minus
+fractions. They, and ``do_bff=0``, keep the older treatment: H2 and He split
+the remainder 0.84:0.16, and if the fractions sum to more than one the forward
+model prints the layer and fractions and stops with ``Brewster forward model:
+gas fractions sum to more than 1``. Regenerate the runargs to use the
+table-based fractions.
 
 .. warning::
 

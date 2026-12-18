@@ -41,9 +41,10 @@ the cause; do not remove the check.
    :doc:`priors_likelihood`.
 
 ``Brewster forward model: gas fractions sum to more than 1``
-   With ``do_bff=1``, H, H-minus, and electron fractions in a very hot layer,
-   plus the trace gases, exceed unity, and the run stops. Review the P–T
-   priors; see :doc:`model_components/gases`.
+   Raised only by the older H2/He treatment: runargs pickled before H2 and He
+   were read from the chemical-equilibrium table, or ``do_bff=0`` with trace
+   gases summing past one. Regenerate the runargs; see
+   :doc:`model_components/gases`.
 
 A retrieval stops making progress without an error
    A likelihood exception on an MPI worker can leave the schwimmbad pool
