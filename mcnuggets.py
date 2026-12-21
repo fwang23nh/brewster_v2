@@ -2,7 +2,9 @@
 """McNuggets: post-processing of a Brewster emcee retrieval.
 
 For posterior draws from the end of the chain, recompute the model spectrum
-over a wide wavelength range (default 0.7-20 um) and append log10(Lbol/Lsun),
+over a wide wavelength range (default 0.7-20 um), add a Rayleigh-Jeans tail
+for the flux beyond its red end (matched to the mean flux over the last
+0.5 um), and append log10(Lbol/Lsun),
 Teff (K), radius (R_Jup) and mass (M_Jup) to each draw. The result is
 written to <outdir>/<runname>_postprod.pk1: a numpy array with one row per
 draw, the retrieval's parameters followed by those four columns
@@ -59,6 +61,11 @@ def parse_args(argv=None):
                     help="draw from the last N iterations (default 2000)")
     ap.add_argument("--w1", type=float, default=0.7, help="micron (default 0.7)")
     ap.add_argument("--w2", type=float, default=20.0, help="micron (default 20)")
+    ap.add_argument("--tail-window", dest="tail_window", type=float, default=0.5,
+                    help="micron at the red end used to scale the Rayleigh-Jeans tail "
+                         "(default 0.5)")
+    ap.add_argument("--no-tail", dest="no_tail", action="store_true",
+                    help="no Rayleigh-Jeans tail beyond w2 (as V1)")
     ap.add_argument("--sigphot", type=float, default=0.02,
                     help="flux calibration uncertainty, mag (default 0.02)")
     ap.add_argument("--sigdist", type=float, default=None,
@@ -79,6 +86,8 @@ def parse_args(argv=None):
         ap.error("give a driver file, or --runname and --outdir")
     if not 0 < a.w1 < a.w2:
         ap.error("need 0 < w1 < w2")
+    if a.tail_window <= 0:
+        ap.error("--tail-window must be > 0")
     if a.sigphot < 0 or (a.sigdist is not None and a.sigdist < 0):
         ap.error("uncertainties must be >= 0")
     return a
@@ -196,12 +205,15 @@ def main(argv=None):
         t0 = time.perf_counter()
     jobs = world.scatter(jobs, root=0)
 
-    results, nan_spectra, nan_points = [], 0, 0
+    tail_window = None if a.no_tail else a.tail_window
+    results, nan_spectra, nan_points, tails = [], 0, 0, []
     report = max(1, len(jobs) // 10)
     tstart = time.perf_counter()
     for k, (i, theta) in enumerate(jobs):
         rng = np.random.default_rng([a.seed, i])     # same noise whatever the rank layout
-        derived, nbad = nb.teffRM(theta, re_params, args_instance, sigdist, a.sigphot, rng)
+        derived, nbad, tail = nb.teffRM(theta, re_params, args_instance, sigdist,
+                                        a.sigphot, rng, tail_window)
+        tails.append(tail)
         nan_points += nbad
         nan_spectra += nbad > 0
         results.append((i, np.concatenate((theta, derived))))
@@ -211,6 +223,7 @@ def main(argv=None):
 
     results = world.gather(results, root=0)
     nans = world.reduce(np.array([nan_spectra, nan_points]), op=MPI.SUM, root=0)
+    tails = world.gather(tails, root=0)
     if root:
         rows = sorted((r for chunk in results for r in chunk), key=lambda r: r[0])
         samplus = np.array([r[1] for r in rows])
@@ -219,6 +232,13 @@ def main(argv=None):
             pickle.dump(samplus, f, pickle.HIGHEST_PROTOCOL)
         log(f"wrote {out}: {samplus.shape[0]} draws x {samplus.shape[1]} columns "
             f"(parameters + {', '.join(nb.DERIVED)}) in {time.perf_counter() - t0:.0f} s")
+        if tail_window:
+            tq = np.nanpercentile(np.concatenate([np.asarray(t, float) for t in tails]), [16, 50, 84])
+            log(f"Rayleigh-Jeans tail beyond {wl.max():.2f} um (scaled over the last "
+                f"{tail_window} um): {100 * tq[1]:.2f}% of Fbol "
+                f"(16-84%: {100 * tq[0]:.2f}-{100 * tq[2]:.2f}%)")
+        else:
+            log("no Rayleigh-Jeans tail added (--no-tail)")
         if nans[0]:
             log(f"note: {nans[0]} spectra had NaN fluxes ({nans[1]} points, set to 0)")
         for name, col in zip(nb.DERIVED, samplus[:, -len(nb.DERIVED):].T):
