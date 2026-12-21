@@ -103,6 +103,7 @@ def log(*msg):
 
 def main(argv=None):
     a = parse_args(argv)
+    t_begin = time.perf_counter()
     world = MPI.COMM_WORLD
     node = world.Split_type(MPI.COMM_TYPE_SHARED)
     rank = node.Get_rank()
@@ -209,7 +210,10 @@ def main(argv=None):
     results, nan_spectra, nan_points, tails = [], 0, 0, []
     report = max(1, len(jobs) // 10)
     tstart = time.perf_counter()
+    t_setup = tstart - t_begin
+    draw_times = []
     for k, (i, theta) in enumerate(jobs):
+        t_draw = time.perf_counter()
         rng = np.random.default_rng([a.seed, i])     # same noise whatever the rank layout
         derived, nbad, tail = nb.teffRM(theta, re_params, args_instance, sigdist,
                                         a.sigphot, rng, tail_window)
@@ -217,6 +221,7 @@ def main(argv=None):
         nan_points += nbad
         nan_spectra += nbad > 0
         results.append((i, np.concatenate((theta, derived))))
+        draw_times.append(time.perf_counter() - t_draw)
         if root and (k + 1) % report == 0:
             dt = time.perf_counter() - tstart
             log(f"rank 0: {k + 1}/{len(jobs)} draws, {dt / (k + 1):.2f} s each")
@@ -224,6 +229,11 @@ def main(argv=None):
     results = world.gather(results, root=0)
     nans = world.reduce(np.array([nan_spectra, nan_points]), op=MPI.SUM, root=0)
     tails = world.gather(tails, root=0)
+    # set-up, first draw (compiles the GPU kernels with --backend jax) and the
+    # mean of the later draws, per rank
+    timing = world.gather((t_setup, draw_times[0] if draw_times else np.nan,
+                           float(np.mean(draw_times[1:])) if len(draw_times) > 1 else np.nan),
+                          root=0)
     if root:
         rows = sorted((r for chunk in results for r in chunk), key=lambda r: r[0])
         samplus = np.array([r[1] for r in rows])
@@ -232,6 +242,13 @@ def main(argv=None):
             pickle.dump(samplus, f, pickle.HIGHEST_PROTOCOL)
         log(f"wrote {out}: {samplus.shape[0]} draws x {samplus.shape[1]} columns "
             f"(parameters + {', '.join(nb.DERIVED)}) in {time.perf_counter() - t0:.0f} s")
+        tset = np.array(timing)
+        setup, first, per = np.nanmax(tset[:, 0]), np.nanmax(tset[:, 1]), np.nanmean(tset[:, 2])
+        log(f"timing: set-up {setup:.0f} s, first draw {first:.1f} s, then {per:.3f} s per "
+            f"draw per rank ({world.size} ranks: {per / world.size:.4f} s per draw); "
+            f"100000 draws would take ~{(setup + first + 1e5 * per / world.size) / 3600:.2f} h")
+        log(f"NUGTIMING setup={setup:.3f} first={first:.3f} per_draw_rank={per:.5f} "
+            f"ranks={world.size} nwave={nwave}")
         if tail_window:
             tq = np.nanpercentile(np.concatenate([np.asarray(t, float) for t in tails]), [16, 50, 84])
             log(f"Planck tail beyond {wl.max():.2f} um (scaled over the last "
