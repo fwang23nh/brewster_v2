@@ -2,9 +2,9 @@
 """McNuggets: post-processing of a Brewster emcee retrieval.
 
 For posterior draws from the end of the chain, recompute the model spectrum
-over a wide wavelength range (default 0.7-20 um), add a Rayleigh-Jeans tail
-for the flux beyond its red end (matched to the mean flux over the last
-0.5 um), and append log10(Lbol/Lsun),
+over a wide wavelength range (default 0.7-20 um), add a Planck tail
+for the flux beyond its red end (at the resulting Teff, matched to the
+mean flux over the last 0.5 um), and append log10(Lbol/Lsun),
 Teff (K), radius (R_Jup) and mass (M_Jup) to each draw. The result is
 written to <outdir>/<runname>_postprod.pk1: a numpy array with one row per
 draw, the retrieval's parameters followed by those four columns
@@ -62,10 +62,10 @@ def parse_args(argv=None):
     ap.add_argument("--w1", type=float, default=0.7, help="micron (default 0.7)")
     ap.add_argument("--w2", type=float, default=20.0, help="micron (default 20)")
     ap.add_argument("--tail-window", dest="tail_window", type=float, default=0.5,
-                    help="micron at the red end used to scale the Rayleigh-Jeans tail "
+                    help="micron at the red end used to scale the Planck tail "
                          "(default 0.5)")
     ap.add_argument("--no-tail", dest="no_tail", action="store_true",
-                    help="no Rayleigh-Jeans tail beyond w2 (as V1)")
+                    help="no Planck tail beyond w2 (as V1)")
     ap.add_argument("--sigphot", type=float, default=0.02,
                     help="flux calibration uncertainty, mag (default 0.02)")
     ap.add_argument("--sigdist", type=float, default=None,
@@ -234,11 +234,11 @@ def main(argv=None):
             f"(parameters + {', '.join(nb.DERIVED)}) in {time.perf_counter() - t0:.0f} s")
         if tail_window:
             tq = np.nanpercentile(np.concatenate([np.asarray(t, float) for t in tails]), [16, 50, 84])
-            log(f"Rayleigh-Jeans tail beyond {wl.max():.2f} um (scaled over the last "
+            log(f"Planck tail beyond {wl.max():.2f} um (scaled over the last "
                 f"{tail_window} um): {100 * tq[1]:.2f}% of Fbol "
                 f"(16-84%: {100 * tq[0]:.2f}-{100 * tq[2]:.2f}%)")
         else:
-            log("no Rayleigh-Jeans tail added (--no-tail)")
+            log("no Planck tail added (--no-tail)")
         if nans[0]:
             log(f"note: {nans[0]} spectra had NaN fluxes ({nans[1]} points, set to 0)")
         for name, col in zip(nb.DERIVED, samplus[:, -len(nb.DERIVED):].T):
