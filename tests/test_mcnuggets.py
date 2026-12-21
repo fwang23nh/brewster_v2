@@ -85,6 +85,34 @@ def test_get_samples_prefers_finished_sampler(tmp_path):
     assert info["source"].endswith(".pk1") and info["replace"]   # 60 < 500
 
 
+# ---------------------------------------------------------------- Rayleigh-Jeans tail
+
+def test_rj_tail_exact_for_lambda_minus_4():
+    wave = np.linspace(1.0, 20.0, 4000)
+    C = 3.7e-12
+    tail = nb.rj_tail(wave, C * wave ** -4.0, window=0.5)
+    np.testing.assert_allclose(tail, C / (3 * 20.0 ** 3), rtol=1e-12)
+
+
+def _planck(wave_um, T):
+    h, c, k = 6.62607015e-34, 2.99792458e8, 1.380649e-23
+    lam = wave_um * 1e-6
+    return 2 * h * c ** 2 / lam ** 5 / np.expm1(h * c / (lam * k * T)) * 1e-6 * np.pi  # W m-2 um-1
+
+
+@pytest.mark.parametrize("T, teff_no_tail, teff_tail", [(300., 278.0, 292.5), (800., 794.7, 799.3)])
+def test_rj_tail_blackbody(T, teff_no_tail, teff_tail):
+    """A blackbody over 0.7-20 um: the tail brings Teff most of the way back
+    (Rayleigh-Jeans matched at 20 um underestimates a 300 K Planck tail)."""
+    from scipy.integrate import trapezoid
+    wave = 0.7 * np.exp(np.arange(int(3000 * np.log(20 / 0.7)) + 1) / 3000.)
+    f = _planck(wave, T)
+    fb = trapezoid(f, wave)
+    sb = 5.670367e-8
+    assert (fb / sb) ** 0.25 == pytest.approx(teff_no_tail, abs=0.5)
+    assert ((fb + nb.rj_tail(wave, f, 0.5)) / sb) ** 0.25 == pytest.approx(teff_tail, abs=0.5)
+
+
 # ---------------------------------------------------------------- end to end
 
 R_FAKE = 300.0
@@ -174,7 +202,7 @@ def test_postprocessing_end_to_end(synthetic_run):
 def test_wider_range_gives_more_flux(synthetic_run):
     """Teff from 0.8-15 um > Teff from 1.0-2.4 um (same draws, same seed)."""
     d, names = synthetic_run
-    common = [str(d / "fake_P7.py"), "--nsamples", "3", "--sigphot", "0", "--sigdist", "0"]
+    common = [str(d / "fake_P7.py"), "--nsamples", "3", "--sigphot", "0", "--sigdist", "0", "--no-tail"]
     _run(common + ["--w1", "1.0", "--w2", "2.4", "--out", str(d / "narrow.pk1")])
     _run(common + ["--w1", "0.8", "--w2", "15", "--out", str(d / "wide.pk1")])
     narrow = pickle.load(open(d / "narrow.pk1", "rb"))
@@ -193,6 +221,19 @@ def test_noise_is_reproducible_and_used(synthetic_run):
     np.testing.assert_array_equal(a, b)
     np.testing.assert_allclose(a[:, -3], c[:, -3], rtol=1e-12)     # Teff: no noise
     assert not np.allclose(a[:, -2], c[:, -2])                      # R: distance + calibration
+
+
+def test_tail_raises_teff_only_by_the_tail(synthetic_run):
+    d, names = synthetic_run
+    args = [str(d / "fake_P7.py"), "--nsamples", "3", "--w1", "0.8", "--w2", "15",
+            "--sigphot", "0", "--sigdist", "0"]
+    _run(args + ["--out", str(d / "tail.pk1")])
+    _run(args + ["--out", str(d / "notail.pk1"), "--no-tail"])
+    t = pickle.load(open(d / "tail.pk1", "rb"))
+    n = pickle.load(open(d / "notail.pk1", "rb"))
+    np.testing.assert_array_equal(t[:, :len(names)], n[:, :len(names)])
+    np.testing.assert_array_equal(t[:, -2:], n[:, -2:])                 # R, M unchanged
+    assert np.all(t[:, -3] > n[:, -3]) and np.all(t[:, -3] < 1.05 * n[:, -3])
 
 
 def test_range_outside_line_lists(synthetic_run):
