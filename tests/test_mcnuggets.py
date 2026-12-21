@@ -85,14 +85,7 @@ def test_get_samples_prefers_finished_sampler(tmp_path):
     assert info["source"].endswith(".pk1") and info["replace"]   # 60 < 500
 
 
-# ---------------------------------------------------------------- Rayleigh-Jeans tail
-
-def test_rj_tail_exact_for_lambda_minus_4():
-    wave = np.linspace(1.0, 20.0, 4000)
-    C = 3.7e-12
-    tail = nb.rj_tail(wave, C * wave ** -4.0, window=0.5)
-    np.testing.assert_allclose(tail, C / (3 * 20.0 ** 3), rtol=1e-12)
-
+# ---------------------------------------------------------------- Planck tail
 
 def _planck(wave_um, T):
     h, c, k = 6.62607015e-34, 2.99792458e8, 1.380649e-23
@@ -100,17 +93,39 @@ def _planck(wave_um, T):
     return 2 * h * c ** 2 / lam ** 5 / np.expm1(h * c / (lam * k * T)) * 1e-6 * np.pi  # W m-2 um-1
 
 
-@pytest.mark.parametrize("T, teff_no_tail, teff_tail", [(300., 278.0, 292.5), (800., 794.7, 799.3)])
-def test_rj_tail_blackbody(T, teff_no_tail, teff_tail):
-    """A blackbody over 0.7-20 um: the tail brings Teff most of the way back
-    (Rayleigh-Jeans matched at 20 um underestimates a 300 K Planck tail)."""
-    from scipy.integrate import trapezoid
+@pytest.mark.parametrize("T", [100., 300., 800., 2500.])
+@pytest.mark.parametrize("lam", [5., 20., 60.])
+def test_planck_beyond_matches_quadrature(T, lam):
+    from scipy.integrate import quad
+    x = nb.HC_K / (lam * T)
+    g = quad(lambda u: u ** 3 / np.expm1(u) if u > 0 else 0.0, 0, x,
+             epsabs=0, epsrel=1e-13, limit=500)[0]
+    assert nb._planck_beyond(lam, T) == pytest.approx((T / nb.HC_K) ** 4 * g, rel=1e-10)
+
+
+def test_planck_tail_exact_for_a_blackbody_at_its_temperature():
+    wave = np.linspace(1.0, 20.0, 20000)
+    f = 2.5e-20 * _planck(wave, 450.)          # any dilution
+    from scipy.integrate import quad
+    true_tail = quad(lambda l: 2.5e-20 * _planck(l, 450.), 20.0, 2000.0, limit=500)[0]
+    assert nb.planck_tail(wave, f, 450., 0.5) == pytest.approx(true_tail, rel=1e-6)
+
+
+@pytest.mark.parametrize("T, teff_no_tail", [(250., None), (300., 278.0), (450., None), (800., 794.7)])
+def test_bolometric_flux_recovers_blackbody_teff(T, teff_no_tail):
+    """A diluted blackbody over 0.7-20 um: integrating gives too low a Teff,
+    the self-consistent Planck tail gives back its temperature."""
     wave = 0.7 * np.exp(np.arange(int(3000 * np.log(20 / 0.7)) + 1) / 3000.)
-    f = _planck(wave, T)
-    fb = trapezoid(f, wave)
-    sb = 5.670367e-8
-    assert (fb / sb) ** 0.25 == pytest.approx(teff_no_tail, abs=0.5)
-    assert ((fb + nb.rj_tail(wave, f, 0.5)) / sb) ** 0.25 == pytest.approx(teff_tail, abs=0.5)
+    r2d2 = 3e-20
+    f = r2d2 * _planck(wave, T)
+    fbol, tail, teff = nb.bolometric_flux(wave, f, r2d2, None)
+    assert tail == 0.0
+    if teff_no_tail:
+        assert teff == pytest.approx(teff_no_tail, abs=0.5)
+    fbol, tail, teff = nb.bolometric_flux(wave, f, r2d2, 0.5)
+    assert teff == pytest.approx(T, rel=2e-5)
+    assert fbol == pytest.approx(r2d2 * 5.670367e-8 * T ** 4, rel=1e-4)
+    assert teff == pytest.approx((fbol / r2d2 / 5.670367e-8) ** 0.25, rel=1e-8)
 
 
 # ---------------------------------------------------------------- end to end
