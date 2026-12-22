@@ -251,6 +251,27 @@ def test_tail_raises_teff_only_by_the_tail(synthetic_run):
     assert np.all(t[:, -3] > n[:, -3]) and np.all(t[:, -3] < 1.05 * n[:, -3])
 
 
+def test_several_runs_share_one_load(synthetic_run, capsys):
+    """Two runs (and one without files) in one call: one line-list load, same
+    results as separate calls, the missing run skipped."""
+    import shutil
+    d, names = synthetic_run
+    for suffix in ("_runargs.pic", "_configs.pic", "_snapshot.pic"):
+        shutil.copy(d / f"fake_P7{suffix}", d / f"fake2_P7{suffix}")
+    (d / "fake2_P7.py").write_text(f'io.runname = "fake2_P7"\nio.outdir = "{d}/"\n')
+    (d / "gone_P7.py").write_text(f'io.runname = "gone_P7"\nio.outdir = "{d}/"\n')
+    common = ["--nsamples", "4", "--w1", "0.8", "--w2", "15"]
+    _run([str(d / "fake_P7.py")] + common + ["--out", str(d / "single.pk1")])
+    capsys.readouterr()
+    _run([str(d / "fake_P7.py"), str(d / "gone_P7.py"), str(d / "fake2_P7.py")] + common)
+    out = capsys.readouterr().out
+    assert out.count("loading line lists") == 1
+    assert "SKIPPED gone_P7" in out and "done: 2 of 3 runs; skipped: gone_P7" in out
+    single = pickle.load(open(d / "single.pk1", "rb"))
+    for run in ("fake_P7", "fake2_P7"):
+        np.testing.assert_array_equal(pickle.load(open(d / f"{run}_postprod.pk1", "rb")), single)
+
+
 def test_range_outside_line_lists(synthetic_run):
     d, _ = synthetic_run
     with pytest.raises(ValueError, match="only cover"):
